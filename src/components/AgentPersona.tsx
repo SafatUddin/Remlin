@@ -1,15 +1,10 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
-  Sparkles,
   Save,
   CheckCircle,
   AlertCircle,
-  MessageCircle,
   Building2,
-  Globe,
-  Phone,
-  MapPin
 } from 'lucide-react';
 import { AIPersona } from '../types';
 import type { PublicMerchant, PublicStore, OnboardingResponse } from '../lib/api';
@@ -35,7 +30,7 @@ export default function AgentPersona({
   const [personaTone, setPersonaTone] = useState(persona.tone);
   const [personaStyle] = useState<'bullets' | 'narrative'>('narrative'); // Always narrative now
   const [personaInstructions, setPersonaInstructions] = useState(persona.customInstructions);
-  const [autoFinalizeOrdersAlways, setAutoFinalizeOrdersAlways] = useState(!!persona.autoFinalizeOrdersAlways);
+  const [autoFinalizeOrdersAlways] = useState(!!persona.autoFinalizeOrdersAlways);
   const openingText = persona.openingText || '';
   const [shareBusinessInfo, setShareBusinessInfo] = useState(persona.shareBusinessInfo ?? true);
 
@@ -68,22 +63,31 @@ export default function AgentPersona({
 
   return (
     <div className="w-full flex-grow flex flex-col text-left">
-      <DashboardHeader title="AI PERSONA" searchPlaceholder="Search settings…" />
+      <DashboardHeader title="AI persona" searchPlaceholder="Search settings…" />
 
-      <div className="w-full flex-grow p-3.5 sm:p-6 md:p-8 overflow-y-auto">
-        <div className="w-full space-y-5 sm:space-y-6">
-          {/* Page Header */}
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="space-y-1">
-              <h1 className="font-sans font-bold text-xl sm:text-[24px] text-white flex items-center gap-2.5 sm:gap-3 tracking-tight">
-                <Sparkles className="text-[#00a8e8] h-5 w-5 sm:h-6 sm:w-6 shrink-0" />
-                AI Agent Persona
-              </h1>
-              <p className="text-xs sm:text-[14px] text-white/60">
-                Configure how your AI assistant communicates with customers and handles orders
-              </p>
-            </div>
+      <div className="w-full flex-grow p-4 sm:p-6 md:p-8 space-y-6">
+        {/* Page Header */}
+        <div>
+          <h1 className="font-sans font-bold text-[19px] text-white tracking-[-0.01em]">
+            AI persona
+          </h1>
+          <p className="text-[13px] text-white/55 mt-0.5">
+            Configure how your AI assistant communicates with customers, follows sales rules, and handles orders.
+          </p>
+        </div>
+
+        {/* Persona Card — Obsidian glass */}
+        <section className="zone-b-grey2 p-5 sm:p-7 flex flex-col gap-6">
+          <div>
+            <h2 className="font-sans text-[15px] font-semibold text-white tracking-[-0.01em]">
+              Assistant voice & rules
+            </h2>
+            <p className="text-[13px] text-white/55 mt-1 leading-relaxed">
+              Define your assistant’s tone and custom instructions for every conversation.
+            </p>
           </div>
+
+          <div className="border-t border-white/[0.08]" />
 
           <PersonaFields
             tone={personaTone}
@@ -92,79 +96,94 @@ export default function AgentPersona({
             onInstructionsChange={setPersonaInstructions}
           />
 
-          {/* Your business — the details the AI answers from */}
-          {merchant && store && (
-            <div className="space-y-4 pt-2">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="space-y-1">
-                  <h2 className="font-sans font-semibold text-[15px] text-white flex items-center gap-2">
-                    <Building2 className="h-4 w-4 text-[#00a8e8]" />
-                    Your business
-                  </h2>
-                  <p className="text-[13px] text-white/50">
-                    Everything your assistant says starts here: who you are, what you sell, when you are open, delivery and payment.
-                  </p>
-                </div>
-                <button
-              type="button"
-              role="switch"
-              aria-checked={shareBusinessInfo}
-              onClick={() => setShareBusinessInfo(!shareBusinessInfo)}
-              title={shareBusinessInfo ? 'The AI shares your phone, address and open hours with customers' : 'The AI will not share your phone, address or open hours'}
-              className="inline-flex items-center gap-2.5 rounded-full bg-white/[0.05] pl-3.5 pr-2 py-1.5 shadow-[0_6px_16px_rgba(0,0,0,0.4)] cursor-pointer"
-            >
-              <Building2 className="h-3.5 w-3.5 text-[#00a8e8]" />
-              <span className="font-sans text-xs font-semibold text-white/80">Share business information</span>
-              <span className={`relative w-9 h-5 rounded-full transition-all flex-shrink-0 ${shareBusinessInfo ? 'bg-gradient-to-r from-[#2176ff] via-[#00a8e8] to-[#00d2ff]' : 'bg-white/10'}`}>
-                <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-md transition-transform ${shareBusinessInfo ? 'translate-x-4' : 'translate-x-0'}`} />
-              </span>
-            </button>
-              </div>
-              <BusinessProfileForm merchant={merchant} store={store} onComplete={onBusinessSaved} submitLabel="Save your business" />
-            </div>
-          )}
+          <AnimatePresence>
+            {personaError && (
+              <motion.div
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                className="status-danger rounded-xl px-4 py-3 flex items-center gap-2.5 text-[13px]"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <p>{personaError}</p>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
-          {/* Save Button - Full Width at Bottom */}
-          <div className="space-y-3 pt-4">
+          <AnimatePresence>
+            {showSaveSuccess && (
+              <motion.div
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                className="status-success rounded-xl px-4 py-3 flex items-center gap-2.5 text-[13px]"
+              >
+                <CheckCircle className="h-4 w-4 shrink-0" />
+                <p>Persona saved and applied to your assistant.</p>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <div className="border-t border-white/[0.08] pt-5 flex flex-wrap items-center gap-4">
             <button
+              type="button"
               onClick={handleSavePersonaClick}
               disabled={isSavingPersona}
-              className="w-full bg-gradient-to-r from-[#2176ff] via-[#00a8e8] to-[#00d2ff] hover:from-[#1a5fd9] hover:via-[#0096d0] hover:to-[#00b8e0] py-3.5 rounded-xl font-sans font-bold text-[14px] text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-[#00a8e8]/25"
+              className="btn-light-primary inline-flex items-center justify-center gap-2 px-5 py-2.5 text-[13px] font-semibold cursor-pointer disabled:opacity-50"
             >
-              <Save className="h-4 w-4" />
-              {isSavingPersona ? 'Redeploying Model...' : 'Save & Redeploy Persona'}
+              {isSavingPersona ? (
+                <span className="w-3.5 h-3.5 rounded-full border-2 border-black/30 border-t-black animate-spin" />
+              ) : (
+                <Save className="h-3.5 w-3.5" />
+              )}
+              {isSavingPersona ? 'Saving…' : 'Save persona'}
             </button>
-
-            <AnimatePresence>
-              {personaError && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  className="bg-red-500/10 border border-red-500/20 rounded-xl p-3.5 flex items-center gap-3"
-                >
-                  <AlertCircle className="h-4 w-4 text-red-400 flex-shrink-0" />
-                  <p className="text-[13px] text-red-300/90">{personaError}</p>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            <AnimatePresence>
-              {showSaveSuccess && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-3.5 flex items-center gap-3"
-                >
-                  <CheckCircle className="h-4 w-4 text-emerald-400 flex-shrink-0" />
-                  <p className="text-[13px] text-emerald-300/90">Persona model redeployed successfully!</p>
-                </motion.div>
-              )}
-            </AnimatePresence>
+            <span className="font-sans text-[12px] text-white/50">
+              Changes take effect immediately on new replies.
+            </span>
           </div>
+        </section>
 
-        </div>
+        {/* Your business — details the AI answers from */}
+        {merchant && store && (
+          <div className="space-y-4 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="font-sans font-semibold text-[16px] text-white flex items-center gap-2">
+                  <Building2 className="h-4 w-4 text-white/60" />
+                  Your business
+                </h2>
+                <p className="text-[13px] text-white/55 mt-0.5">
+                  Store details, delivery rates, and policies your assistant answers from.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={shareBusinessInfo}
+                onClick={() => setShareBusinessInfo(!shareBusinessInfo)}
+                title={shareBusinessInfo ? 'The AI shares your phone, address and open hours with customers' : 'The AI will not share your phone, address or open hours'}
+                className="inline-flex items-center gap-2.5 rounded-full bg-white/[0.04] hover:bg-white/[0.07] border border-white/12 pl-3.5 pr-2 py-1.5 transition-colors cursor-pointer"
+              >
+                <span className="font-sans text-[12.5px] font-medium text-white/80">
+                  Share business information
+                </span>
+                <span
+                  className={`relative w-9 h-5 rounded-full transition-colors shrink-0 ${
+                    shareBusinessInfo ? 'bg-white' : 'bg-white/15'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full shadow-sm transition-transform ${
+                      shareBusinessInfo ? 'translate-x-4 bg-[#08090b]' : 'translate-x-0 bg-white/80'
+                    }`}
+                  />
+                </span>
+              </button>
+            </div>
+            <BusinessProfileForm merchant={merchant} store={store} onComplete={onBusinessSaved} submitLabel="Save your business" />
+          </div>
+        )}
       </div>
     </div>
   );

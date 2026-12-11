@@ -195,8 +195,8 @@ export default function Sidebar({
               title={effectiveCollapsed ? 'Settings' : undefined}
               className={`flex items-center transition-all duration-180 cursor-pointer ${
                 effectiveCollapsed 
-                  ? `w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 rounded-xl justify-center ${activeTab === 'settings' ? 'bg-[#2757d8] text-white' : 'text-white/65 hover:text-white hover:bg-white/[0.08]'}`
-                  : `w-full text-left px-4 py-2.5 rounded-xl gap-3.5 ${activeTab === 'settings' ? 'bg-[#2757d8] text-white font-medium' : 'text-white/65 hover:text-white hover:bg-white/[0.08]'}`
+                  ? `w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 rounded-xl justify-center ${activeTab === 'settings' ? 'bg-[#222634] border border-white/20 text-white shadow-md' : 'text-white/65 hover:text-white hover:bg-white/[0.08]'}`
+                  : `w-full text-left px-4 py-2.5 rounded-xl gap-3.5 ${activeTab === 'settings' ? 'bg-[#222634] border border-white/20 text-white font-medium shadow-md' : 'text-white/65 hover:text-white hover:bg-white/[0.08]'}`
               }`}
             >
               <div className="w-5 h-5 flex items-center justify-center shrink-0">

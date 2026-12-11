@@ -158,6 +158,12 @@ export default function NotificationsPage() {
     return true;
   });
 
+  const toSentenceCase = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return trimmed;
+    return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+  };
+
   return (
     <div className="w-full flex-grow flex flex-col text-left">
       <DashboardHeader
@@ -166,202 +172,208 @@ export default function NotificationsPage() {
         onSearchChange={setSearchTerm}
       />
 
-      <div className="w-full flex-grow space-y-4 sm:space-y-5 p-3.5 sm:p-6 md:p-8">
-        {/* Filter Tabs Row matching Inbox Apple Glass Design */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar shrink-0 flex-nowrap">
-          {NOTIFICATION_FILTERS.map((f) => {
-            const isActive = activeFilter === f;
-            const count = getFilterCount(f);
-            const isRedCount = f === 'Unread' && count > 0;
-
-            return (
-              <button
-                key={f}
-                type="button"
-                onClick={() => setActiveFilter(f)}
-                className={`text-[12px] font-sans font-medium px-3.5 sm:px-4 py-1.5 rounded-full border shrink-0 transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap backdrop-blur-md ${
-                  isActive
-                    ? 'bg-gradient-to-b from-white/20 to-white/10 border-white/35 text-white font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.4),0_4px_12px_rgba(0,0,0,0.4)]'
-                    : 'bg-white/[0.04] border-white/[0.08] text-white/60 hover:text-white hover:bg-white/10 hover:border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                }`}
-              >
-                <span>{f}</span>
-                {count > 0 && (
-                  <span
-                    className={`text-[10px] font-bold text-white px-2 py-0.5 rounded-full ${
-                      isRedCount ? 'bg-[#ea4335]' : 'bg-white/20'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="zone-b-grey2 p-4 sm:p-6 space-y-4 sm:space-y-5">
-          <div className="flex flex-wrap justify-between items-center gap-3 pb-3 sm:pb-4 border-b border-white/[0.08]">
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h3 className="font-sans font-bold text-lg sm:text-[19px] text-white tracking-tight">Notifications</h3>
-                {unreadCount > 0 ? (
-                  <span className="status-info px-2.5 py-0.5 rounded-full text-[11px] font-bold">
-                    {unreadCount} unread
-                  </span>
-                ) : (
-                  <span className="status-neutral px-2.5 py-0.5 rounded-full text-[11px] font-bold">
-                    All caught up
-                  </span>
-                )}
-              </div>
-              <p className="text-xs sm:text-[13px] text-white/55 mt-0.5">
-                Real-time alerts for customer inquiries, confirmed orders, and low-stock products
-              </p>
+      <div className="w-full flex-grow space-y-5 p-4 sm:p-6 md:p-8">
+        {/* Page header + filter row */}
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-baseline gap-3">
+              <h1 className="font-sans font-bold text-[19px] text-white tracking-[-0.01em]">
+                Notifications
+              </h1>
+              <span className="text-[13px] text-white/55 font-sans">
+                {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
+              </span>
             </div>
+
             {unreadCount > 0 && (
               <button
                 type="button"
                 onClick={handleMarkAllAsRead}
-                className="btn-glass px-3.5 sm:px-4 py-2 text-xs font-bold text-white hover:text-white rounded-xl transition-all cursor-pointer shrink-0 inline-flex items-center gap-1.5"
+                className="btn-glass px-3.5 py-1.5 text-[12.5px] font-medium text-white/85 hover:text-white rounded-xl transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1.5"
               >
-                <Check className="h-3.5 w-3.5 text-[#7aa8ff]" />
+                <Check className="h-3.5 w-3.5 text-white/70" />
                 Mark all read
               </button>
             )}
           </div>
 
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar shrink-0 flex-nowrap">
+            {NOTIFICATION_FILTERS.map((f) => {
+              const isActive = activeFilter === f;
+              const count = getFilterCount(f);
+              const isUnreadBadge = f === 'Unread' && count > 0;
+
+              return (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setActiveFilter(f)}
+                  className={`text-[12.5px] font-sans px-3.5 py-1.5 rounded-full border shrink-0 transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap backdrop-blur-md ${
+                    isActive
+                      ? 'bg-gradient-to-b from-white/18 to-white/8 border-white/30 text-white font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.32),0_4px_12px_rgba(0,0,0,0.35)]'
+                      : 'bg-white/[0.03] border-white/[0.08] text-white/60 hover:text-white hover:bg-white/[0.08] hover:border-white/18'
+                  }`}
+                >
+                  <span>{f}</span>
+                  {count > 0 && (
+                    <span
+                      className={`text-[10.5px] font-semibold text-white px-1.5 py-0.5 rounded-full leading-none ${
+                        isUnreadBadge
+                          ? 'bg-gradient-to-b from-[#f4483a] to-[#c62212]'
+                          : 'bg-white/15'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Single Obsidian glass surface with hairline-divided rows */}
+        <div className="zone-b-grey2 overflow-hidden">
           {loading ? (
-            <div className="flex items-center justify-center py-14">
-              <div className="w-6 h-6 rounded-full border-2 border-white/20 border-t-white animate-spin" />
+            <div className="flex items-center justify-center py-16">
+              <div className="w-5 h-5 rounded-full border-2 border-white/20 border-t-white animate-spin" />
             </div>
           ) : filteredNotifications.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-16 text-center bg-black/25 border border-white/[0.06] rounded-2xl">
-              <div className="w-14 h-14 rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center mb-3.5">
-                <Bell className="h-6 w-6 text-white/35" />
+            <div className="flex flex-col items-center justify-center py-16 px-6 text-center">
+              <div className="w-11 h-11 rounded-full bg-white/[0.05] border border-white/10 flex items-center justify-center mb-3">
+                <Bell className="h-5 w-5 text-white/45" />
               </div>
-              <h4 className="font-sans font-bold text-sm text-white mb-1">No matching notifications</h4>
-              <p className="font-sans text-xs text-white/45 max-w-xs">
+              <h4 className="font-sans font-semibold text-[14px] text-white mb-1">
+                No matching notifications
+              </h4>
+              <p className="font-sans text-[13px] text-white/50 max-w-xs">
                 {notifications.length === 0
                   ? 'New customer messages, orders, and stock alerts will appear here.'
                   : 'Try switching filters or clearing your search query.'}
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="divide-y divide-white/[0.06]">
               {filteredNotifications.map((n) => {
                 const isRead = readIds.has(n.id);
                 const isComplaint = n.title.toLowerCase().includes('complaint');
 
-                const iconBadgeClass =
+                const iconClass =
                   n.type === 'order'
-                    ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+                    ? 'bg-[rgba(20,90,55,0.28)] border-[rgba(61,220,132,0.32)] text-[#7ff0b0]'
                     : isComplaint
-                    ? 'bg-red-500/15 border-red-400/30 text-[#ff9d92]'
+                    ? 'bg-[rgba(96,20,14,0.32)] border-[rgba(244,72,58,0.35)] text-[#ff9d92]'
                     : n.type === 'message'
-                    ? 'bg-[#2176ff]/15 border-[#4d8bff]/35 text-[#7aa8ff]'
-                    : 'bg-amber-500/15 border-amber-400/30 text-amber-300';
-
-                const categoryChipClass =
-                  n.type === 'order'
-                    ? 'status-success'
-                    : isComplaint
-                    ? 'status-danger'
-                    : n.type === 'message'
-                    ? 'status-info'
-                    : 'status-warning';
-
-                const categoryLabel =
-                  n.type === 'order'
-                    ? 'Order'
-                    : isComplaint
-                    ? 'Complaint'
-                    : n.type === 'message'
-                    ? 'Message'
-                    : 'Inventory';
+                    ? 'bg-white/[0.07] border-white/15 text-white/85'
+                    : 'bg-[rgba(96,66,10,0.32)] border-[rgba(240,180,60,0.35)] text-[#ffcf6b]';
 
                 return (
                   <div
                     key={n.id}
                     onClick={() => handleNotificationClick(n)}
-                    className={`group relative p-3.5 sm:p-4 rounded-2xl border transition-all cursor-pointer ${
+                    className={`group relative flex items-start sm:items-center gap-3.5 px-4 sm:px-6 py-4 transition-colors cursor-pointer ${
                       isRead
-                        ? 'bg-white/[0.02] border-white/[0.07] opacity-80 hover:opacity-100 hover:bg-white/[0.05] hover:border-white/15'
-                        : 'bg-gradient-to-b from-white/[0.11] via-white/[0.05] to-white/[0.02] border-white/22 shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_6px_20px_rgba(0,0,0,0.45)] hover:border-white/35'
+                        ? 'hover:bg-white/[0.03]'
+                        : 'bg-white/[0.025] hover:bg-white/[0.05]'
                     }`}
                   >
-                    <div className="flex items-start gap-3.5 sm:gap-4">
-                      <div className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 transition-transform group-hover:scale-105 ${iconBadgeClass}`}>
-                        {n.type === 'message' ? (
-                          isComplaint ? <AlertCircle className="h-5 w-5" /> : <MessageSquare className="h-5 w-5" />
-                        ) : n.type === 'order' ? (
-                          <ShoppingBag className="h-5 w-5" />
-                        ) : (
-                          <Package className="h-5 w-5" />
+                    {/* Subtle unread rail indicator */}
+                    {!isRead && (
+                      <span
+                        className="absolute left-0 top-3 bottom-3 w-[2px] rounded-r-full bg-white/80"
+                        aria-hidden="true"
+                      />
+                    )}
+
+                    <div
+                      className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 sm:mt-0 ${iconClass}`}
+                    >
+                      {n.type === 'message' ? (
+                        isComplaint ? <AlertCircle className="h-4 w-4" /> : <MessageSquare className="h-4 w-4" />
+                      ) : n.type === 'order' ? (
+                        <ShoppingBag className="h-4 w-4" />
+                      ) : (
+                        <Package className="h-4 w-4" />
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`font-sans text-[14px] truncate ${
+                            isRead ? 'font-medium text-white/75' : 'font-semibold text-white'
+                          }`}
+                        >
+                          {toSentenceCase(n.title)}
+                        </span>
+                        {!isRead && (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-white shrink-0"
+                            title="Unread"
+                          />
                         )}
                       </div>
 
-                      <div className="flex-grow min-w-0 space-y-1.5">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex flex-wrap items-center gap-2 min-w-0">
-                            <span className={`font-sans text-[13.5px] sm:text-[14px] ${isRead ? 'font-semibold text-white/90' : 'font-bold text-white'}`}>
-                              {n.title}
-                            </span>
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${categoryChipClass}`}>
-                              {categoryLabel}
-                            </span>
-                          </div>
+                      <p className="font-sans text-[13px] text-white/65 leading-relaxed mt-0.5 truncate">
+                        {n.type === 'order' && n.customerName ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => handleCustomerNameClick(e, n)}
+                              title="Open customer conversation in Inbox"
+                              className="text-white hover:underline underline-offset-2 cursor-pointer font-semibold transition-colors"
+                            >
+                              {n.customerName}
+                            </button>
+                            {' '}{n.body}
+                          </>
+                        ) : (
+                          n.body
+                        )}
+                      </p>
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            {!isRead && (
-                              <span
-                                className="w-2 h-2 rounded-full bg-[#3ddc84] shrink-0"
-                                style={{ boxShadow: '0 0 10px rgba(61,220,132,0.9)' }}
-                                title="Unread"
-                              />
-                            )}
-                            <ArrowUpRight className="h-4 w-4 text-white/30 group-hover:text-white/75 transition-colors" />
-                          </div>
-                        </div>
-
-                        <p className="font-sans text-[12.5px] sm:text-[13px] text-white/70 leading-relaxed">
-                          {n.type === 'order' && n.customerName ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={(e) => handleCustomerNameClick(e, n)}
-                                title="Open customer conversation in Inbox"
-                                className="text-white hover:text-[#7aa8ff] hover:underline underline-offset-2 cursor-pointer font-bold transition-colors"
-                              >
-                                {n.customerName}
-                              </button>
-                              {' '}{n.body}
-                            </>
-                          ) : (
-                            n.body
-                          )}
-                        </p>
-
-                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                          {n.time && (
-                            <>
-                              <div className="flex items-center gap-1.5 text-white/45">
-                                <Clock className="h-3 w-3" />
-                                <span className="text-[11px] font-mono">{formatRelativeTime(n.time)}</span>
-                              </div>
-                              <span className="text-white/20">·</span>
-                            </>
-                          )}
-                          <span className="text-[10.5px] px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-white/65 font-sans font-semibold capitalize">
-                            {n.platform}
-                          </span>
-                          {n.type === 'order' && n.orderId && (
-                            <span className="text-[10.5px] px-2 py-0.5 rounded-md bg-white/[0.04] border border-white/10 text-white/50 font-mono">
-                              Ref #{n.orderId.slice(-8).toUpperCase()}
-                            </span>
-                          )}
-                        </div>
+                      {/* Mobile metadata row */}
+                      <div className="flex sm:hidden items-center gap-2 mt-1.5 text-[11.5px] text-white/50">
+                        <span className="capitalize">{n.platform}</span>
+                        {n.type === 'order' && n.orderId && (
+                          <>
+                            <span className="text-white/25">·</span>
+                            <span className="font-mono">#{n.orderId.slice(-8).toUpperCase()}</span>
+                          </>
+                        )}
+                        {n.time && (
+                          <>
+                            <span className="text-white/25">·</span>
+                            <span className="font-mono">{formatRelativeTime(n.time)}</span>
+                          </>
+                        )}
                       </div>
+                    </div>
+
+                    {/* Desktop right-aligned metadata column */}
+                    <div className="hidden sm:flex items-center gap-4 shrink-0 ml-4">
+                      <div className="flex items-center gap-2 text-[12px] text-white/50">
+                        <span className="capitalize">{n.platform}</span>
+                        {n.type === 'order' && n.orderId && (
+                          <>
+                            <span className="text-white/25">·</span>
+                            <span className="font-mono text-white/55">
+                              #{n.orderId.slice(-8).toUpperCase()}
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      {n.time && (
+                        <div className="flex items-center gap-1.5 text-white/50 min-w-[64px] justify-end">
+                          <Clock className="h-3 w-3 shrink-0" />
+                          <span className="text-[12px] font-mono tabular-nums">
+                            {formatRelativeTime(n.time)}
+                          </span>
+                        </div>
+                      )}
+
+                      <ArrowUpRight className="h-4 w-4 text-white/35 group-hover:text-white/80 transition-colors" />
                     </div>
                   </div>
                 );

@@ -35,28 +35,22 @@ export function Feedback({ type, message }: FeedbackProps) {
 export function SectionCard({
   title,
   description,
-  icon,
   children,
 }: {
   title: string;
   description?: string;
-  icon: React.ReactNode;
+  icon?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
-    <div className="zone-b-grey2 p-6 flex flex-col gap-5">
-      <div className="flex items-start gap-3">
-        <div className="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center shrink-0">
-          {icon}
-        </div>
-        <div>
-          <h3 className="text-[13px] font-bold text-white/90 tracking-wide">{title}</h3>
-          {description && (
-            <p className="text-[11px] text-white/40 mt-0.5 leading-relaxed">{description}</p>
-          )}
-        </div>
+    <div className="zone-b-grey2 p-5 sm:p-7 flex flex-col gap-5">
+      <div>
+        <h3 className="text-[15px] font-semibold text-white tracking-[-0.01em]">{title}</h3>
+        {description && (
+          <p className="text-[13px] text-white/55 mt-1 leading-relaxed">{description}</p>
+        )}
       </div>
-      <div className="border-t border-white/[0.06]" />
+      <div className="border-t border-white/[0.08]" />
       {children}
     </div>
   );
@@ -77,15 +71,15 @@ export function Field({
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label className="text-[10px] font-bold text-white/40 uppercase tracking-[0.12em]">
+      <label className="text-[13px] font-medium text-white/85">
         {label}
       </label>
       {children}
       {error && (
-        <p className="text-[10px] text-red-400 font-medium leading-relaxed">{error}</p>
+        <p className="text-[12px] text-[#ff9d92] font-medium leading-relaxed">{error}</p>
       )}
       {!error && note && (
-        <p className="text-[10px] text-white/30 leading-relaxed">{note}</p>
+        <p className="text-[12px] text-white/50 leading-relaxed">{note}</p>
       )}
     </div>
   );
@@ -122,8 +116,8 @@ export function Input({
         disabled={disabled}
         readOnly={readOnly}
         autoComplete={autoComplete}
-        className="zone-b-input w-full px-4 py-2.5 text-[13px] text-white/90 placeholder-white/20 disabled:opacity-50 disabled:cursor-not-allowed read-only:opacity-60 read-only:cursor-default"
-        style={{ paddingRight: rightSlot ? '2.8rem' : undefined }}
+        className="zone-b-input w-full px-3.5 py-2.5 text-[13.5px] text-white placeholder-white/35 disabled:opacity-50 disabled:cursor-not-allowed read-only:opacity-60 read-only:cursor-default"
+        style={{ paddingRight: rightSlot ? '2.75rem' : undefined }}
       />
       {rightSlot && (
         <div className="absolute right-3 top-1/2 -translate-y-1/2">{rightSlot}</div>
@@ -137,7 +131,7 @@ export function Input({
 export function SaveButton({
   loading,
   disabled,
-  label = 'Save Changes',
+  label = 'Save changes',
 }: {
   loading: boolean;
   disabled?: boolean;
@@ -147,7 +141,7 @@ export function SaveButton({
     <button
       type="submit"
       disabled={loading || disabled}
-      className="btn-light-primary px-5 py-2.5 text-[11px] font-bold tracking-[0.08em] uppercase flex items-center gap-2 self-start disabled:opacity-50 disabled:cursor-not-allowed"
+      className="btn-light-primary px-5 py-2.5 text-[13px] font-semibold flex items-center gap-2 self-start cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
     >
       {loading && (
         <span className="w-3.5 h-3.5 rounded-full border-2 border-black/30 border-t-black animate-spin" />

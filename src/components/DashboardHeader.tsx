@@ -244,15 +244,15 @@ export default function DashboardHeader({
     <header className="w-full zone-a-topbar z-40 select-none px-3 sm:px-6 md:px-8 h-[60px] sm:h-[72px] flex items-center justify-between gap-2 shrink-0 border-b border-white/[0.08]">
       {/* Right Side Utility Cluster (§5.2) */}
       <div className="flex items-center gap-2 sm:gap-3.5 flex-1 sm:flex-initial justify-end min-w-0 ml-auto">
-        {/* Search Bar: responsive on mobile, 320px sunken navy gradient on desktop */}
+        {/* Search Bar: responsive on mobile, 320px sunken obsidian gradient on desktop */}
         <div className="relative flex-1 sm:flex-initial min-w-0 sm:w-64 md:w-[320px] search-bar-gradient rounded-xl flex items-center p-1 pl-3 sm:pl-3.5">
-          <Search className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-blue-200/50 shrink-0 mr-1.5 sm:mr-2" />
+          <Search className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-white/45 shrink-0 mr-1.5 sm:mr-2" />
           <input 
             type="text"
             placeholder={searchPlaceholder}
             value={searchValue}
             onChange={(e) => onSearchChange?.(e.target.value)}
-            className="w-full min-w-0 bg-transparent border-none text-[12.5px] sm:text-[13px] text-white placeholder-blue-200/40 focus:outline-none font-sans"
+            className="w-full min-w-0 bg-transparent border-none text-[12.5px] sm:text-[13px] text-white placeholder-white/40 focus:outline-none font-sans"
           />
           <button className="w-6 h-6 sm:w-7 sm:h-7 bg-white/10 hover:bg-white/20 border border-white/15 rounded-lg flex items-center justify-center shrink-0 ml-1 sm:ml-1.5 text-white shadow-md transition-colors cursor-pointer">
             <ArrowRight className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-white/70" />
@@ -268,7 +268,7 @@ export default function DashboardHeader({
           >
             <Bell className="h-4 w-4 sm:h-4.5 sm:w-4.5 text-white/80" />
             {unreadCount > 0 && (
-              <span className="absolute top-2 right-2 w-[7px] h-[7px] rounded-full bg-[#4d8bff] shadow-[0_0_8px_rgba(77,139,255,0.9)] animate-pulse" />
+              <span className="absolute top-2 right-2 w-[7px] h-[7px] rounded-full bg-[#f4483a] shadow-[0_0_8px_rgba(244,72,58,0.85)]" />
             )}
           </button>
 

@@ -34,21 +34,26 @@ export default function PersonaStep({
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <section className="zone-b-grey2 p-5 sm:p-7 flex flex-col gap-6">
       <PersonaFields tone={tone} onToneChange={setTone} instructions={instructions} onInstructionsChange={setInstructions} />
-      {error && <div className="status-danger text-sm p-3.5 rounded-xl font-sans">{error}</div>}
-      <div className="flex items-center gap-4">
+      {error && <div className="status-danger text-[13px] p-3.5 rounded-xl font-sans">{error}</div>}
+      <div className="border-t border-white/[0.08] pt-5 flex flex-wrap items-center gap-4">
         <button
           type="button"
           onClick={save}
           disabled={saving || !tone.trim()}
-          className="btn-copilot inline-flex items-center gap-2.5 font-sans text-xs uppercase tracking-wider px-7 py-3.5"
+          className="btn-light-primary inline-flex items-center gap-2 font-sans text-[13px] font-semibold px-5 py-2.5 cursor-pointer disabled:opacity-50"
         >
           {saving ? 'Saving…' : 'Save and continue'}
           {!saving && <ArrowRight className="h-4 w-4" />}
         </button>
-        {saved && <span className="inline-flex items-center gap-1.5 font-sans text-sm text-emerald-300"><CheckCircle className="h-4 w-4" />Saved</span>}
+        {saved && (
+          <span className="inline-flex items-center gap-1.5 font-sans text-[13px] text-[#7ff0b0]">
+            <CheckCircle className="h-4 w-4" />
+            Saved
+          </span>
+        )}
       </div>
-    </div>
+    </section>
   );
 }

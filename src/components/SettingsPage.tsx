@@ -4,14 +4,10 @@ import {
   User,
   Lock,
   Building2,
-  Camera,
   Trash2,
   Eye,
   EyeOff,
-  Phone,
-  Globe,
-  MapPin,
-  ChevronRight,
+  Upload,
 } from 'lucide-react';
 import DashboardHeader from './DashboardHeader';
 import type { PublicMerchant, PublicStore, OnboardingResponse } from '../lib/api';
@@ -156,14 +152,21 @@ function AvatarSection({
 
   return (
     <SectionCard
-      title="Profile Picture"
-      description="Upload a JPEG, PNG, WebP, or GIF. Max 2 MB."
-      icon={<Camera className="w-4 h-4 text-white/50" />}
+      title="Profile picture"
+      description="Shown in your merchant portal header. JPEG, PNG, WebP, or GIF up to 2 MB."
     >
-      <div className="flex flex-col sm:flex-row items-start gap-5">
-        {/* Avatar preview */}
+      <div
+        onDragEnter={handleDrag}
+        onDragOver={handleDrag}
+        onDragLeave={handleDrag}
+        onDrop={handleDrop}
+        className={`flex flex-col sm:flex-row sm:items-center gap-4 rounded-xl transition-colors ${
+          dragActive ? 'bg-white/[0.06] ring-1 ring-white/30 p-3 -m-3' : ''
+        }`}
+      >
+        {/* Circular avatar preview */}
         <div className="shrink-0">
-          <div className="w-20 h-20 rounded-2xl overflow-hidden bg-white/[0.06] border border-white/[0.08] flex items-center justify-center">
+          <div className="w-16 h-16 rounded-full overflow-hidden bg-white/[0.06] border border-white/15 flex items-center justify-center">
             {displayAvatar ? (
               <img
                 src={displayAvatar}
@@ -174,33 +177,56 @@ function AvatarSection({
                 }}
               />
             ) : (
-              <User className="w-8 h-8 text-white/20" />
+              <User className="w-7 h-7 text-white/35" />
             )}
           </div>
         </div>
 
-        {/* Drop zone */}
-        <div className="flex-1 flex flex-col gap-3 w-full">
-          <div
-            onDragEnter={handleDrag}
-            onDragOver={handleDrag}
-            onDragLeave={handleDrag}
-            onDrop={handleDrop}
-            onClick={() => fileInputRef.current?.click()}
-            className={`border-2 border-dashed rounded-xl px-5 py-5 text-center cursor-pointer transition-colors duration-150 select-none ${
-              dragActive
-                ? 'border-blue-400/60 bg-blue-400/10'
-                : 'border-white/10 hover:border-white/20 bg-white/[0.02] hover:bg-white/[0.04]'
-            }`}
-          >
-            <p className="text-[12px] text-white/50 font-medium">
-              {pendingFile ? (
-                <span className="text-blue-300">{pendingFile.name}</span>
-              ) : (
-                <>Drag & drop or <span className="text-white/70 underline underline-offset-2">click to browse</span></>
-              )}
-            </p>
+        {/* Clean inline controls */}
+        <div className="flex-1 flex flex-col gap-2.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading}
+              className="btn-glass px-3.5 py-2 text-[12.5px] font-medium text-white/90 hover:text-white rounded-xl inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <Upload className="w-3.5 h-3.5 text-white/70" />
+              {displayAvatar ? 'Change photo' : 'Upload photo'}
+            </button>
+
+            {pendingFile && (
+              <button
+                type="button"
+                onClick={handleUpload}
+                disabled={uploading}
+                className="btn-light-primary px-4 py-2 text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {uploading ? (
+                  <span className="w-3 h-3 rounded-full border-2 border-black/30 border-t-black animate-spin" />
+                ) : null}
+                Save photo
+              </button>
+            )}
+
+            {displayAvatar && !uploading && (
+              <button
+                type="button"
+                onClick={handleRemove}
+                className="px-3 py-2 text-[12.5px] font-medium text-[#ff9d92] hover:bg-[rgba(96,20,14,0.35)] rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Remove
+              </button>
+            )}
           </div>
+
+          <p className="text-[12px] text-white/50 truncate">
+            {pendingFile
+              ? `Selected: ${pendingFile.name}`
+              : 'You can also drag and drop an image here.'}
+          </p>
+
           <input
             ref={fileInputRef}
             type="file"
@@ -212,33 +238,6 @@ function AvatarSection({
           <AnimatePresence mode="wait">
             {feedback && <Feedback key="fb" type={feedback.type} message={feedback.message} />}
           </AnimatePresence>
-
-          {/* Action buttons */}
-          <div className="flex gap-2 flex-wrap">
-            {pendingFile && (
-              <button
-                type="button"
-                onClick={handleUpload}
-                disabled={uploading}
-                className="btn-light-primary px-4 py-2 text-[11px] font-bold tracking-[0.08em] uppercase flex items-center gap-1.5 disabled:opacity-50"
-              >
-                {uploading ? (
-                  <span className="w-3 h-3 rounded-full border-2 border-black/30 border-t-black animate-spin" />
-                ) : null}
-                Save Picture
-              </button>
-            )}
-            {(displayAvatar) && !uploading && (
-              <button
-                type="button"
-                onClick={handleRemove}
-                className="btn-glass px-4 py-2 text-[11px] font-bold tracking-[0.08em] uppercase flex items-center gap-1.5 text-red-300 border-red-500/20 hover:border-red-400/40"
-              >
-                <Trash2 className="w-3 h-3" />
-                Remove
-              </button>
-            )}
-          </div>
         </div>
       </div>
     </SectionCard>
@@ -292,13 +291,12 @@ function PersonalInfoSection({
 
   return (
     <SectionCard
-      title="Personal Information"
-      description="Your name and contact details visible in the merchant portal."
-      icon={<User className="w-4 h-4 text-white/50" />}
+      title="Personal information"
+      description="Your name and contact details shown in the merchant console."
     >
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <form onSubmit={handleSubmit} className="flex flex-col gap-5">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Full Name">
+          <Field label="Full name">
             <Input
               value={name}
               onChange={setName}
@@ -308,8 +306,8 @@ function PersonalInfoSection({
             />
           </Field>
           <Field
-            label="Email Address"
-            note="Email changes take effect immediately. No verification email is sent."
+            label="Email address"
+            note="Takes effect immediately with no verification email."
           >
             <Input
               type="email"
@@ -321,22 +319,24 @@ function PersonalInfoSection({
             />
           </Field>
         </div>
-        <Field label="Phone Number">
-          <Input
-            type="tel"
-            value={phone}
-            onChange={setPhone}
-            placeholder="+1 (555) 000-0000"
-            disabled={saving}
-            autoComplete="tel"
-          />
-        </Field>
+        <div className="sm:max-w-[calc(50%-0.5rem)]">
+          <Field label="Phone number">
+            <Input
+              type="tel"
+              value={phone}
+              onChange={setPhone}
+              placeholder="+880 1XXX-XXXXXX"
+              disabled={saving}
+              autoComplete="tel"
+            />
+          </Field>
+        </div>
 
         <AnimatePresence mode="wait">
           {feedback && <Feedback key="fb" type={feedback.type} message={feedback.message} />}
         </AnimatePresence>
 
-        <SaveButton loading={saving} />
+        <SaveButton loading={saving} label="Save changes" />
       </form>
     </SectionCard>
   );
@@ -423,11 +423,11 @@ function SecuritySection({
     <button
       type="button"
       onClick={onToggle}
-      className="text-white/30 hover:text-white/60 transition-colors"
+      className="text-white/55 hover:text-white transition-colors cursor-pointer"
       tabIndex={-1}
       aria-label={show ? 'Hide password' : 'Show password'}
     >
-      {show ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+      {show ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
     </button>
   );
 
@@ -436,36 +436,37 @@ function SecuritySection({
 
   return (
     <SectionCard
-      title="Change Password"
-      description="Use a strong password of 8–128 characters. Changing your password signs out all other sessions."
-      icon={<Lock className="w-4 h-4 text-white/50" />}
+      title="Change password"
+      description="Use 8–128 characters. Updating your password signs out all other active sessions."
     >
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-        <Field label="Current Password">
-          <Input
-            type={showCurrent ? 'text' : 'password'}
-            value={currentPassword}
-            onChange={setCurrentPassword}
-            placeholder="Enter current password"
-            disabled={saving}
-            autoComplete="current-password"
-            rightSlot={<EyeToggle show={showCurrent} onToggle={() => setShowCurrent((v) => !v)} />}
-          />
-        </Field>
+      <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+        <div className="sm:max-w-[calc(50%-0.5rem)]">
+          <Field label="Current password">
+            <Input
+              type={showCurrent ? 'text' : 'password'}
+              value={currentPassword}
+              onChange={setCurrentPassword}
+              placeholder="Enter current password"
+              disabled={saving}
+              autoComplete="current-password"
+              rightSlot={<EyeToggle show={showCurrent} onToggle={() => setShowCurrent((v) => !v)} />}
+            />
+          </Field>
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="New Password">
+          <Field label="New password">
             <Input
               type={showNew ? 'text' : 'password'}
               value={newPassword}
               onChange={setNewPassword}
-              placeholder="Min 8 characters"
+              placeholder="At least 8 characters"
               disabled={saving}
               autoComplete="new-password"
               rightSlot={<EyeToggle show={showNew} onToggle={() => setShowNew((v) => !v)} />}
             />
           </Field>
-          <Field label="Confirm New Password">
+          <Field label="Confirm new password">
             <Input
               type={showConfirm ? 'text' : 'password'}
               value={confirmPassword}
@@ -478,19 +479,11 @@ function SecuritySection({
           </Field>
         </div>
 
-        {/* Strength hint */}
-        <div className="flex items-start gap-2 rounded-xl bg-white/[0.03] border border-white/[0.06] px-3.5 py-3">
-          <ChevronRight className="w-3 h-3 text-white/20 mt-0.5 shrink-0" />
-          <p className="text-[11px] text-white/35 leading-relaxed">
-            Password must be 8–128 characters. There are no complexity requirements, but a longer password is stronger.
-          </p>
-        </div>
-
         <AnimatePresence mode="wait">
           {feedback && <Feedback key="fb" type={feedback.type} message={feedback.message} />}
         </AnimatePresence>
 
-        <SaveButton loading={saving} label="Update Password" />
+        <SaveButton loading={saving} label="Update password" />
       </form>
     </SectionCard>
   );
@@ -519,49 +512,41 @@ export default function SettingsPage({
   const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
 
   return (
-    <div className="flex flex-col min-h-screen bg-background">
-      <DashboardHeader title="SETTINGS" searchPlaceholder="Search settings..." />
+    <div className="w-full flex-grow flex flex-col text-left">
+      <DashboardHeader title="Settings" searchPlaceholder="Search settings…" />
 
-      <div className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-3xl mx-auto w-full">
-        {/* Merchant identity line */}
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-9 h-9 rounded-xl overflow-hidden bg-white/[0.06] border border-white/[0.08] flex items-center justify-center shrink-0">
-            {merchant?.avatarUrl ? (
-              <img
-                src={merchant.avatarUrl}
-                alt={merchant.name}
-                className="w-full h-full object-cover"
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).style.display = 'none';
-                }}
-              />
-            ) : (
-              <User className="w-4 h-4 text-white/30" />
-            )}
-          </div>
+      <div className="w-full flex-grow space-y-5 p-4 sm:p-6 md:p-8">
+        {/* Page header + Obsidian glass tab pills */}
+        <div className="flex flex-col gap-4">
           <div>
-            <p className="text-[13px] font-semibold text-white/80">{merchant?.name || '—'}</p>
-            <p className="text-[11px] text-white/35">{merchant?.email || ''}</p>
+            <h1 className="font-sans font-bold text-[19px] text-white tracking-[-0.01em]">
+              Settings
+            </h1>
+            <p className="text-[13px] text-white/55 mt-0.5">
+              Manage your account profile, business details, and security.
+            </p>
           </div>
-        </div>
 
-        {/* Tab bar */}
-        <div className="flex gap-1 mb-6 bg-white/[0.03] border border-white/[0.07] rounded-xl p-1">
-          {TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2 sm:px-3 rounded-lg text-[10.5px] sm:text-[11px] font-bold tracking-[0.07em] uppercase transition-all duration-150 cursor-pointer ${
-                activeTab === tab.id
-                  ? 'bg-white text-[#061128] shadow-sm'
-                  : 'text-white/40 hover:text-white/60'
-              }`}
-            >
-              {tab.icon}
-              <span>{tab.label}</span>
-            </button>
-          ))}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar shrink-0 flex-nowrap">
+            {TABS.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full border text-[13px] font-sans transition-all cursor-pointer whitespace-nowrap backdrop-blur-md ${
+                    isActive
+                      ? 'bg-gradient-to-b from-white/18 to-white/8 border-white/30 text-white font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.32),0_4px_12px_rgba(0,0,0,0.35)]'
+                      : 'bg-white/[0.03] border-white/[0.08] text-white/60 hover:text-white hover:bg-white/[0.08] hover:border-white/18'
+                  }`}
+                >
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Section content */}
@@ -569,11 +554,11 @@ export default function SettingsPage({
           {activeTab === 'profile' && (
             <motion.div
               key="profile"
-              initial={{ opacity: 0, y: 8 }}
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.18 }}
-              className="flex flex-col gap-4"
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.16 }}
+              className="flex flex-col gap-5"
             >
               <AvatarSection
                 merchant={merchant}
@@ -587,10 +572,10 @@ export default function SettingsPage({
           {activeTab === 'business' && (
             <motion.div
               key="business"
-              initial={{ opacity: 0, y: 8 }}
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.18 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.16 }}
             >
               <BusinessInfoSection merchant={merchant} store={store} onBusinessSaved={onBusinessSaved} />
             </motion.div>
@@ -599,10 +584,10 @@ export default function SettingsPage({
           {activeTab === 'security' && (
             <motion.div
               key="security"
-              initial={{ opacity: 0, y: 8 }}
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.18 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.16 }}
             >
               <SecuritySection merchant={merchant} onUpdateProfile={onUpdateProfile} />
             </motion.div>
