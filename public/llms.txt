@@ -1,0 +1,22 @@
+# Remlin
+
+> Remlin (https://remlin.app) is an AI-powered omnichannel sales assistant and unified inbox for e-commerce merchants. It connects Facebook Messenger, Instagram Direct, and WhatsApp into one dashboard, automatically answers customer inquiries in Bangla, English, and Banglish, recognizes products from photos, converts post comments to DMs, and creates and tracks orders.
+
+## Official Website
+- URL: https://remlin.app
+- Instagram: https://www.instagram.com/remlin.ai/
+
+## What Remlin Does
+- **Unified Inbox:** Manage customer conversations from Facebook Messenger, Instagram DMs, and WhatsApp in a single workspace.
+- **24/7 AI Sales Agent:** Replies automatically in Bangla, English, and Banglish using the merchant's product catalog, delivery charges, and store policies.
+- **Visual Product Recognition:** Identifies products and variants when customers send product photos in chat.
+- **Comment-to-DM Automation:** Automatically replies to Facebook and Instagram post comments and continues the sale in private messages.
+- **Order & Courier Management:** Captures customer orders directly from chat, tracks order statuses, and integrates with couriers like Pathao and Steadfast for automated tracking updates.
+- **Store & Catalog Sync:** Syncs products, variants, prices, and stock levels from Shopify, WooCommerce, CSV/Excel sheets, or a custom catalog.
+
+## Who Remlin Is For
+Remlin is built for social-commerce and e-commerce merchants (especially F-commerce and Instagram/WhatsApp sellers) who want to automate customer support, speed up order taking, and sell 24/7 without losing leads.
+
+## Key Links
+- Home & Product Overview: https://remlin.app/
+- Sitemap: https://remlin.app/sitemap.xml
