@@ -529,7 +529,7 @@ CUSTOMER PHOTO (verified by the system — the customer's latest message refers 
 ${imageContext}` : ''}`;
 
 const PRIMARY_AGENT_MODEL = process.env.AGENT_MODEL || 'gemini-3.5-flash-lite';
-const FALLBACK_AGENT_MODEL = 'gemini-2.5-flash';
+const FALLBACK_AGENT_MODEL = process.env.AGENT_FALLBACK_MODEL || 'gemini-3.5-flash-lite';
 
 async function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -684,7 +684,8 @@ Respond ONLY with JSON: {"confirmed": true|false, "explanation": "short reason"}
       contents: contentsPayload,
       config: {
         systemInstruction,
-        temperature: 0.4, // Slightly higher for better intent understanding
+        temperature: 0.35,
+        maxOutputTokens: 300,
         tools: [{ functionDeclarations: tools }],
       },
     });
@@ -725,7 +726,8 @@ Respond ONLY with JSON: {"confirmed": true|false, "explanation": "short reason"}
           ],
           config: {
             systemInstruction,
-            temperature: 0.4,
+            temperature: 0.35,
+            maxOutputTokens: 300,
             tools: [{ functionDeclarations: tools }],
             toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.NONE } },
           },
@@ -848,7 +850,8 @@ Respond ONLY with JSON: {"confirmed": true|false, "explanation": "short reason"}
             contents: contentsPayload,
             config: {
               systemInstruction: `${systemInstruction}\n\nIMPORTANT: This customer message is NOT a complaint. Answer them warmly, directly, and helpfully using your store knowledge and product catalog in the same language/script they used.`,
-              temperature: 0.4,
+              temperature: 0.35,
+              maxOutputTokens: 300,
               tools: [{ functionDeclarations: nonComplaintTools }],
             },
           });

@@ -7,13 +7,13 @@ export const MAX_INBOUND_IMAGE_BYTES = 5 * 1024 * 1024;
 // Catalog photos are compared visually in batches of this size (in parallel); the best of each
 // batch go to a final round. Catalogs above MAX_COMPARE_PRODUCTS are first narrowed by a text
 // shortlist (see shortlistCatalog), since comparing hundreds of photos per message is too slow.
-export const COMPARE_BATCH_SIZE = Number(process.env.IMAGE_MATCH_BATCH) || 8;
+export const COMPARE_BATCH_SIZE = Number(process.env.IMAGE_MATCH_BATCH) || 16;
 export const MAX_COMPARE_PRODUCTS = 240;
 const FINALISTS_PER_BATCH = 3;
 const FAILED_DOWNLOAD_CACHE_MS = 5 * 60 * 1000;
 const IMAGE_MODEL = process.env.IMAGE_MATCH_MODEL || 'gemini-3.5-flash-lite';
 // Used when the primary model stays overloaded after retries.
-const IMAGE_FALLBACK_MODEL = 'gemini-2.5-flash';
+const IMAGE_FALLBACK_MODEL = process.env.IMAGE_FALLBACK_MODEL || 'gemini-3.5-flash-lite';
 const RETRY_DELAYS_MS = [1500, 4000];
 const DEBUG = process.env.IMAGE_MATCH_DEBUG === '1';
 
@@ -327,55 +327,60 @@ export async function matchCatalogImage(image: Buffer, catalog: ImageRecognition
   if (!imageType || !ai) return { match: 'unavailable', sku: null, confidence: 0, candidates: [] };
 
   const customerPart: ImagePart = { inlineData: { mimeType: imageType.mime, data: image.toString('base64') } };
-  // First check if this is a chat emoji/sticker (e.g. Facebook 👍 like sticker) so we never
-  // treat reaction icons as a product photo and say "we don't have this product".
-  const emojiCheck = await detectEmojiOrSticker(customerPart);
-  if (emojiCheck.isEmojiOrSticker) {
-    return {
-      match: 'emoji',
-      sku: null,
-      confidence: 1,
-      candidates: [],
-      emojiDescription: emojiCheck.description,
-    };
-  }
-
-  if (catalog.length === 0) return { match: 'none', sku: null, confidence: 0, candidates: [] };
   try {
+    // Run emoji/sticker check IN PARALLEL with catalog photo preloading so valid product
+    // photos pay ZERO extra sequential round-trip latency!
     const pool = catalog.length > MAX_COMPARE_PRODUCTS
       ? shortlistCatalog(catalog, await describeCustomerImage(customerPart))
       : catalog;
     const photos = new Map<string, ImagePart | null>();
-    await Promise.all(pool.map(async (item) => {
-      photos.set(item.sku, item.imageUrl ? await fetchCatalogImagePart(item.imageUrl) : null);
-    }));
+    const [emojiCheck] = await Promise.all([
+      detectEmojiOrSticker(customerPart),
+      ...pool.map(async (item) => {
+        photos.set(item.sku, item.imageUrl ? await fetchCatalogImagePart(item.imageUrl) : null);
+      }),
+    ]);
+
+    if (emojiCheck.isEmojiOrSticker) {
+      return {
+        match: 'emoji',
+        sku: null,
+        confidence: 1,
+        candidates: [],
+        emojiDescription: emojiCheck.description,
+      };
+    }
+
+    if (catalog.length === 0) return { match: 'none', sku: null, confidence: 0, candidates: [] };
 
     if (pool.length <= COMPARE_BATCH_SIZE) return await compareWithCatalog(customerPart, pool, photos);
 
-    // Round 1: compare small batches in parallel (more reliable than one huge comparison)
+    // Round 1: compare batches in parallel
     const batches: ImageRecognitionCatalogItem[][] = [];
     for (let i = 0; i < pool.length; i += COMPARE_BATCH_SIZE) batches.push(pool.slice(i, i + COMPARE_BATCH_SIZE));
     const rounds = await Promise.all(batches.map((batch) => compareWithCatalog(customerPart, batch, photos)));
-    const roundOneBest = rounds
+    const allCandidates = rounds
       .flatMap((round) => round.candidates)
-      .sort((a, b) => b.confidence - a.confidence)[0];
+      .sort((a, b) => b.confidence - a.confidence);
+    const roundOneBest = allCandidates[0];
+
+    // Fast path: if Round 1 already found a high-confidence exact match, skip Round 2!
+    if (roundOneBest && roundOneBest.confidence >= EXACT_MATCH_THRESHOLD) {
+      return {
+        match: 'exact',
+        sku: roundOneBest.sku,
+        confidence: roundOneBest.confidence,
+        candidates: allCandidates.slice(0, 3),
+        detectedColor: rounds.find((r) => r.detectedColor)?.detectedColor,
+      };
+    }
+
     const finalistSkus = new Set(rounds.flatMap((round) => round.candidates.slice(0, FINALISTS_PER_BATCH).map((c) => c.sku)));
     const finalists = pool.filter((item) => finalistSkus.has(item.sku));
     if (finalists.length === 0) return { match: 'none', sku: null, confidence: 0, candidates: [], detectedColor: rounds[0]?.detectedColor };
 
     // Round 2: the batch winners side by side
     const final = await compareWithCatalog(customerPart, finalists, photos);
-    // A confident same-item match from round 1 is kept if the crowded final round lost it.
-    if (final.match !== 'exact' && roundOneBest && roundOneBest.confidence >= EXACT_MATCH_THRESHOLD) {
-      const others = final.candidates.filter((c) => c.sku !== roundOneBest.sku);
-      return {
-        match: 'exact',
-        sku: roundOneBest.sku,
-        confidence: roundOneBest.confidence,
-        candidates: [roundOneBest, ...others].slice(0, 3),
-        detectedColor: final.detectedColor ?? rounds.find((r) => r.detectedColor)?.detectedColor,
-      };
-    }
     return final;
   } catch (err: any) {
     console.error('Image recognition failed:', err?.message || err);

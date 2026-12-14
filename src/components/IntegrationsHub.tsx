@@ -24,6 +24,7 @@ import { CURRENCY_ATTRIBUTE_KEY, detectCurrencyInHeader, detectCurrencyInText, i
 import { detectCatalogColumns } from '../../shared/catalogColumns';
 import {
   listChannels,
+  getCachedChannels,
   disconnectChannel,
   getFacebookConnectUrl,
   getFacebookPendingPages,
@@ -40,6 +41,7 @@ import {
   connectWooCommerceChannel,
   syncWooCommerceChannel,
   getCatalogSource,
+  getCachedCatalogSource,
   setCatalogSource,
   CatalogSource,
   createProductsBulk,
@@ -94,7 +96,9 @@ export default function IntegrationsHub({ integrations, onToggleConnection, onRe
     setCatalogLoaded(info);
   };
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [catalogSource, setCatalogSourceState] = useState<CatalogSource>('CUSTOM');
+  const cachedCh = getCachedChannels();
+  const chOf = (t: string) => cachedCh?.find((c) => c.type === t);
+  const [catalogSource, setCatalogSourceState] = useState<CatalogSource>(() => getCachedCatalogSource() ?? 'CUSTOM');
   const [catalogSourceError, setCatalogSourceError] = useState('');
 
   // Setup Wizard states
@@ -105,19 +109,19 @@ export default function IntegrationsHub({ integrations, onToggleConnection, onRe
   // WhatsApp connects by scanning a QR code (linked device)
   const [showWhatsAppQr, setShowWhatsAppQr] = useState(false);
 
-  // Real Facebook, Instagram & WhatsApp connection state
-  const [fbConnected, setFbConnected] = useState(false);
-  const [fbPageName, setFbPageName] = useState<string | null>(null);
+  // Real Facebook, Instagram & WhatsApp connection state (hydrated immediately from cache)
+  const [fbConnected, setFbConnected] = useState(() => !!chOf('facebook')?.connected);
+  const [fbPageName, setFbPageName] = useState<string | null>(() => chOf('facebook')?.name || null);
   const [fbPendingToken, setFbPendingToken] = useState<string | null>(null);
   const [fbPendingPages, setFbPendingPages] = useState<FacebookPendingPage[]>([]);
   const [fbError, setFbError] = useState('');
   const [isSelectingPage, setIsSelectingPage] = useState(false);
 
-  const [igConnected, setIgConnected] = useState(false);
-  const [igAccountName, setIgAccountName] = useState<string | null>(null);
+  const [igConnected, setIgConnected] = useState(() => !!chOf('instagram')?.connected);
+  const [igAccountName, setIgAccountName] = useState<string | null>(() => chOf('instagram')?.name || null);
 
-  const [waConnected, setWaConnected] = useState(false);
-  const [waPhoneName, setWaPhoneName] = useState<string | null>(null);
+  const [waConnected, setWaConnected] = useState(() => !!chOf('whatsapp')?.connected);
+  const [waPhoneName, setWaPhoneName] = useState<string | null>(() => chOf('whatsapp')?.name || null);
   const [waPhoneNumberId, setWaPhoneNumberId] = useState('');
   const [waAccessToken, setWaAccessToken] = useState('');
   const [waError, setWaError] = useState('');
@@ -127,15 +131,15 @@ export default function IntegrationsHub({ integrations, onToggleConnection, onRe
   const [isSelectingWa, setIsSelectingWa] = useState(false);
 
   // Real website widget connection state
-  const [widgetConnected, setWidgetConnected] = useState(false);
+  const [widgetConnected, setWidgetConnected] = useState(() => !!chOf('websocket')?.connected);
   const [widgetKey, setWidgetKey] = useState<string | null>(null);
   const [widgetError, setWidgetError] = useState('');
   const [isConnectingWidget, setIsConnectingWidget] = useState(false);
   const [widgetCodeCopied, setWidgetCodeCopied] = useState(false);
 
   // Real Shopify connection state
-  const [shopifyConnected, setShopifyConnected] = useState(false);
-  const [shopifyStoreName, setShopifyStoreName] = useState<string | null>(null);
+  const [shopifyConnected, setShopifyConnected] = useState(() => !!chOf('shopify')?.connected);
+  const [shopifyStoreName, setShopifyStoreName] = useState<string | null>(() => chOf('shopify')?.name || null);
   const [shopifyAccessToken, setShopifyAccessToken] = useState('');
   const [shopifyError, setShopifyError] = useState('');
   const [isConnectingShopify, setIsConnectingShopify] = useState(false);
@@ -260,8 +264,8 @@ export default function IntegrationsHub({ integrations, onToggleConnection, onRe
   };
 
   // Real WooCommerce connection state
-  const [wooConnected, setWooConnected] = useState(false);
-  const [wooStoreName, setWooStoreName] = useState<string | null>(null);
+  const [wooConnected, setWooConnected] = useState(() => !!chOf('woocommerce')?.connected);
+  const [wooStoreName, setWooStoreName] = useState<string | null>(() => chOf('woocommerce')?.name || null);
   const [wooUrl, setWooUrl] = useState('');
   const [wooConsumerKey, setWooConsumerKey] = useState('');
   const [wooConsumerSecret, setWooConsumerSecret] = useState('');

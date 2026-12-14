@@ -6,6 +6,7 @@
 import { prisma } from './db';
 import { decryptSecret } from './crypto';
 import { generateAgentReply, DEFAULT_REPLY_TEXT } from './agent';
+import { analyzeSharedPostMedia, type SharedPostMedia } from './postMediaUnderstanding';
 import { resolveProductImageUrl } from '../shared/productImage';
 import { formatPrice, getCatalogCurrency, getProductCurrency } from '../shared/currency';
 import { resolveProductName } from '../shared/catalogColumns';
@@ -199,6 +200,8 @@ export async function generateAndStoreAgentReply(
   customerImage?: Buffer,
   /** Visual catalog match already started when the photo arrived (see inboundBatcher). */
   precomputedMatch?: Promise<VisualMatch>,
+  /** Shared Facebook/Instagram post, video, or Reel sent by the customer. */
+  sharedMedia?: SharedPostMedia,
 ) {
   if (!isProduction) {
     console.log('[AGENT REPLY] generateAndStoreAgentReply — conversationId:', conversation.id, '| storeId:', conversation.storeId);
@@ -303,6 +306,37 @@ export async function generateAndStoreAgentReply(
       agentCustomerText += ` ${imageMatchedProduct.name}`;
     } else {
       imageContext = 'No product in the catalog resembles the photo. Tell the customer we don\'t have it and ask what they are looking for. Never invent a product.';
+    }
+  } else if (sharedMedia) {
+    // Customer shared a Facebook/Instagram post, video, or Reel.
+    const accessToken =
+      conversation.channelType === 'FACEBOOK'
+        ? (await getPageAccessTokenForStore(conversation.storeId)) || undefined
+        : conversation.channelType === 'INSTAGRAM'
+          ? (await getInstagramCredentialsForStore(conversation.storeId))?.accessToken
+          : undefined;
+    const analysis = await analyzeSharedPostMedia(
+      sharedMedia,
+      products.map((p) => ({
+        sku: p.sku,
+        name: p.name,
+        price: Number(p.price),
+        inventory: p.inventory,
+        description: p.description,
+      })),
+      accessToken,
+    );
+    if (analysis) {
+      const matched = analysis.matchedSku ? products.find((p) => p.sku === analysis.matchedSku) : undefined;
+      if (analysis.matchType === 'exact' && matched) {
+        imageContext = `The customer shared a ${sharedMedia.kind} showing: "${analysis.summary}". It MATCHES catalog product: ${describeProduct(matched)}. Reply directly with this product's name, price, stock, and ask if they'd like to order.`;
+        agentCustomerText += ` ${matched.name}`;
+      } else if (analysis.matchType === 'similar' && matched) {
+        imageContext = `The customer shared a ${sharedMedia.kind} showing: "${analysis.summary}". We don't have that exact item, but the closest similar product in inventory is: ${describeProduct(matched)}. Tell the customer clearly and offer this alternative.`;
+        agentCustomerText += ` ${matched.name}`;
+      } else {
+        imageContext = `The customer shared a ${sharedMedia.kind} showing: "${analysis.summary}". No matching product exists in our current inventory. Reply politely based on what the ${sharedMedia.kind} shows — if they are asking about buying it, let them know we don't currently have it in stock and ask if they'd like to see similar items we carry.`;
+      }
     }
   }
   // Cap history sent to the model — an unbounded prompt grows with every message in a

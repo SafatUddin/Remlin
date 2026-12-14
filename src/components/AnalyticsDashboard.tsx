@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Activity, Bot, CalendarDays, Clock3, Gauge, Hourglass, Inbox, MessageSquare, TrendingUp, Undo2, ChevronDown, Check, User, Users, Zap, AlertTriangle, Timer } from 'lucide-react';
-import { fetchAnalytics, ApiAnalytics } from '../lib/api';
+import { fetchAnalytics, getCachedAnalytics, ApiAnalytics } from '../lib/api';
 import DashboardHeader from './DashboardHeader';
 
 const COLORS = { blue: '#4d8bff', cyan: '#63d8ff', white: '#ffffff', customer: 'rgba(255,255,255,0.45)', muted: 'rgba(255,255,255,0.42)' };
@@ -141,12 +141,18 @@ const Empty = ({ text }: { text: string }) => <p className="mt-4 text-xs text-wh
 
 export default function AnalyticsDashboard() {
   const [range, setRange] = useState<number>(30);
-  const [data, setData] = useState<ApiAnalytics | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<ApiAnalytics | null>(() => getCachedAnalytics(30));
+  const [loading, setLoading] = useState(() => getCachedAnalytics(30) === null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    setLoading(true);
+    const cached = getCachedAnalytics(range);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(false);
     fetchAnalytics(range).then(setData).catch(() => setError(true)).finally(() => setLoading(false));
   }, [range]);

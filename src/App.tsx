@@ -27,9 +27,11 @@ import {
   updateConversationStatus,
   deleteConversation,
   listChannels,
+  getCatalogSource,
   listOrders,
   listNotifications,
   getCourier,
+  fetchAnalytics,
   exchangeGoogleCode,
   AuthResponse,
   OnboardingResponse,
@@ -410,19 +412,38 @@ export default function App() {
     listOrders().catch((err) => console.error('Failed to preload orders:', err));
     listNotifications().catch((err) => console.error('Failed to preload notifications:', err));
     getCourier().catch(() => {});
+    getCatalogSource().catch(() => {});
+    fetchAnalytics(30).catch(() => {});
     refreshChannels();
   }, [merchant, profileComplete]);
 
-  // Poll for new conversations/messages (e.g. real incoming Facebook messages) and channel
-  // connection state so the Inbox reflects them without requiring a manual page refresh.
+  // Visibility-aware background polling: fast 6s polling for live Inbox conversations,
+  // slower 30s polling for orders & channels so we never saturate Postgres or lag clicks.
   useEffect(() => {
     if (!merchant || !profileComplete) return;
-    const interval = setInterval(() => {
+    const pollFast = () => {
+      if (document.hidden) return;
       listConversations().then(setConversations).catch((err) => console.error('Failed to refresh conversations:', err));
+    };
+    const pollSlow = () => {
+      if (document.hidden) return;
       listOrders().catch(() => {});
       refreshChannels();
-    }, 5000);
-    return () => clearInterval(interval);
+    };
+    const fastInterval = setInterval(pollFast, 6000);
+    const slowInterval = setInterval(pollSlow, 30000);
+    const onVisible = () => {
+      if (!document.hidden) {
+        pollFast();
+        pollSlow();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(fastInterval);
+      clearInterval(slowInterval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [merchant, profileComplete]);
 
   // Before the profile is complete the setup guide still needs live channel status.
@@ -777,10 +798,10 @@ export default function App() {
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeTab}
-                initial={{ opacity: 0, y: 10 }}
+                initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.2 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.08 }}
                 className="flex-1 min-h-0 w-full flex flex-col"
               >
                 {renderPageContent()}

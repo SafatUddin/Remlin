@@ -107,6 +107,15 @@ export function establishMerchantSession(res: Response, payload: AuthTokenPayloa
   setSessionCookie(res, signToken(payload));
 }
 
+// Short in-memory TTL cache for merchant tokenVersion to avoid hitting remote Postgres
+// on every single authenticated API call. Invalidated immediately on logout / password change.
+const TOKEN_VERSION_CACHE_TTL_MS = 15_000;
+const tokenVersionCache = new Map<string, { tv: number; expiresAt: number }>();
+
+export function invalidateMerchantTokenCache(merchantId: string): void {
+  tokenVersionCache.delete(merchantId);
+}
+
 export async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
   const token = readSessionToken(req);
   if (!token) {
@@ -115,11 +124,25 @@ export async function requireAuth(req: AuthedRequest, res: Response, next: NextF
   }
   try {
     const payload = verifyToken(token);
-    const merchant = await prisma.merchant.findUnique({
-      where: { id: payload.merchantId },
-      select: { tokenVersion: true },
-    });
-    if (!merchant || merchant.tokenVersion !== payload.tv) {
+    const now = Date.now();
+    const cached = tokenVersionCache.get(payload.merchantId);
+    let currentTv: number | null = null;
+    if (cached && cached.expiresAt > now) {
+      currentTv = cached.tv;
+    } else {
+      const merchant = await prisma.merchant.findUnique({
+        where: { id: payload.merchantId },
+        select: { tokenVersion: true },
+      });
+      if (!merchant) {
+        tokenVersionCache.delete(payload.merchantId);
+        res.status(401).json({ error: 'Authentication failed' });
+        return;
+      }
+      currentTv = merchant.tokenVersion;
+      tokenVersionCache.set(payload.merchantId, { tv: currentTv, expiresAt: now + TOKEN_VERSION_CACHE_TTL_MS });
+    }
+    if (currentTv !== payload.tv) {
       res.status(401).json({ error: 'Authentication failed' });
       return;
     }

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, ArrowRight } from 'lucide-react';
-import { getCourier, saveCourier, skipCourier, disconnectCourier } from '../lib/api';
+import { getCourier, getCachedCourier, saveCourier, skipCourier, disconnectCourier } from '../lib/api';
 import type { CourierStatus } from '../lib/api';
 
 type Choice = 'self' | 'pathao' | 'steadfast';
@@ -18,8 +18,11 @@ const card = 'zone-b-grey2';
 const inputCls = 'zone-b-input w-full px-3.5 py-2.5 text-[13.5px] text-white placeholder-white/35 disabled:opacity-50';
 
 export default function CourierStep({ onChange, onDone }: { onChange: (s: CourierStatus) => void; onDone: () => void }) {
-  const [status, setStatus] = useState<CourierStatus | null>(null);
-  const [choice, setChoice] = useState<Choice>('pathao');
+  const initialCourier = getCachedCourier();
+  const [status, setStatus] = useState<CourierStatus | null>(initialCourier);
+  const [choice, setChoice] = useState<Choice>(
+    initialCourier?.provider ? initialCourier.provider : initialCourier?.skipped ? 'self' : 'pathao',
+  );
   const [keys, setKeys] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

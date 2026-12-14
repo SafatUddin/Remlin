@@ -1,8 +1,8 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../db';
-import { requireAuth, AuthedRequest, establishMerchantSession, isPasswordStrongEnough } from '../auth';
-import { getProfileCompletionStatus } from '../profileCompletion';
+import { requireAuth, AuthedRequest, establishMerchantSession, isPasswordStrongEnough, invalidateMerchantTokenCache } from '../auth';
+import { getProfileCompletionStatus, invalidateProfileCompletionCache } from '../profileCompletion';
 import { toPublicMerchant, toPublicStore } from '../publicViews';
 import {
   validatePhone,
@@ -121,9 +121,11 @@ export function createProfileRouter(): express.Router {
       }
 
       const updated = await prisma.merchant.update({ where: { id: merchant.id }, data });
+      invalidateProfileCompletionCache(updated.id);
 
       // Re-issue session cookie with the new tokenVersion so the current browser stays logged in
       if (data.tokenVersion) {
+        invalidateMerchantTokenCache(updated.id);
         establishMerchantSession(res, {
           merchantId: updated.id,
           storeId: req.auth!.storeId,
@@ -230,6 +232,7 @@ export function createProfileRouter(): express.Router {
         }),
       ]);
 
+      invalidateProfileCompletionCache(merchantId);
       const { profileComplete, missingFields } = getProfileCompletionStatus(updatedMerchant, updatedStore, req.auth!.isAdmin);
 
       res.json({

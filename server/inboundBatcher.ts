@@ -7,8 +7,11 @@
 import { prisma } from './db';
 import { generateAndStoreAgentReply, IMAGE_PLACEHOLDER_TEXT, startCatalogImageMatch } from './conversationEngine';
 import type { VisualMatch } from './imageRecognition';
+import type { SharedPostMedia } from './postMediaUnderstanding';
 
-export const IMAGE_REPLY_WAIT_MS = Number(process.env.IMAGE_REPLY_WAIT_MS) > 0 ? Number(process.env.IMAGE_REPLY_WAIT_MS) : 30_000;
+// Short debounce window (1.5s default) so an immediate follow-up text joins a photo,
+// while still replying very fast instead of waiting 30 seconds.
+export const IMAGE_REPLY_WAIT_MS = Number(process.env.IMAGE_REPLY_WAIT_MS) > 0 ? Number(process.env.IMAGE_REPLY_WAIT_MS) : 1_500;
 
 type ConversationRef = Parameters<typeof generateAndStoreAgentReply>[0];
 
@@ -60,22 +63,29 @@ export async function handleInboundCustomerMessage(
   conversation: ConversationRef,
   text: string,
   image?: Buffer,
+  sharedMedia?: SharedPostMedia,
 ): Promise<void> {
   const words = text.trim() && text.trim() !== IMAGE_PLACEHOLDER_TEXT ? text.trim() : '';
   const existing = pending.get(conversation.id);
 
   if (image) {
+    const matchPromise = startMatch(conversation.storeId, image);
+    // If the customer already sent text WITH the photo, answer immediately without sleeping!
+    if (words && !existing) {
+      await generateAndStoreAgentReply(conversation, text, image, matchPromise, sharedMedia);
+      return;
+    }
     if (existing) {
       clearTimeout(existing.timer);
       existing.image = image;
-      existing.match = startMatch(conversation.storeId, image);
+      existing.match = matchPromise;
       if (words) existing.texts.push(words);
       existing.timer = scheduleFlush(conversation.id);
     } else {
       pending.set(conversation.id, {
         conversation,
         image,
-        match: startMatch(conversation.storeId, image),
+        match: matchPromise,
         texts: words ? [words] : [],
         timer: scheduleFlush(conversation.id),
       });
@@ -85,10 +95,13 @@ export async function handleInboundCustomerMessage(
 
   if (existing) {
     if (words) existing.texts.push(words);
+    // Customer sent their follow-up text right after the photo — flush immediately!
+    clearTimeout(existing.timer);
+    await flush(conversation.id);
     return;
   }
 
-  await generateAndStoreAgentReply(conversation, text);
+  await generateAndStoreAgentReply(conversation, text, undefined, undefined, sharedMedia);
 }
 
 /** Test helper: answers any waiting photo immediately. */

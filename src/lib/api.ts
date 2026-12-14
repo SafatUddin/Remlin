@@ -392,25 +392,65 @@ export interface ApiChannel {
   name: string | null;
 }
 
-export function listChannels() {
-  return request<ApiChannel[]>('/api/channels');
+let cachedChannels: ApiChannel[] | null = null;
+let inFlightChannels: Promise<ApiChannel[]> | null = null;
+
+export function getCachedChannels(): ApiChannel[] | null {
+  return cachedChannels;
 }
 
-export function disconnectChannel(type: string) {
-  return request<{ success: boolean }>(`/api/channels/${type}`, { method: 'DELETE' });
+export function listChannels(): Promise<ApiChannel[]> {
+  if (!inFlightChannels) {
+    inFlightChannels = request<ApiChannel[]>('/api/channels')
+      .then((data) => {
+        cachedChannels = data;
+        return data;
+      })
+      .finally(() => {
+        inFlightChannels = null;
+      });
+  }
+  return inFlightChannels;
+}
+
+export async function disconnectChannel(type: string) {
+  const res = await request<{ success: boolean }>(`/api/channels/${type}`, { method: 'DELETE' });
+  if (cachedChannels) {
+    cachedChannels = cachedChannels.map((c) => (c.type === type ? { ...c, connected: false, name: null } : c));
+  }
+  return res;
 }
 
 export type CatalogSource = 'CUSTOM' | 'SHOPIFY' | 'WOOCOMMERCE' | 'CSV';
 
-export function getCatalogSource() {
-  return request<{ catalogSource: CatalogSource }>('/api/catalog/source');
+let cachedCatalogSource: CatalogSource | null = null;
+let inFlightCatalogSource: Promise<{ catalogSource: CatalogSource }> | null = null;
+
+export function getCachedCatalogSource(): CatalogSource | null {
+  return cachedCatalogSource;
 }
 
-export function setCatalogSource(catalogSource: CatalogSource) {
-  return request<{ catalogSource: CatalogSource }>('/api/catalog/source', {
+export function getCatalogSource(): Promise<{ catalogSource: CatalogSource }> {
+  if (!inFlightCatalogSource) {
+    inFlightCatalogSource = request<{ catalogSource: CatalogSource }>('/api/catalog/source')
+      .then((data) => {
+        cachedCatalogSource = data.catalogSource;
+        return data;
+      })
+      .finally(() => {
+        inFlightCatalogSource = null;
+      });
+  }
+  return inFlightCatalogSource;
+}
+
+export async function setCatalogSource(catalogSource: CatalogSource) {
+  const res = await request<{ catalogSource: CatalogSource }>('/api/catalog/source', {
     method: 'PUT',
     body: JSON.stringify({ catalogSource }),
   });
+  cachedCatalogSource = res.catalogSource;
+  return res;
 }
 
 export function connectWhatsAppChannel(input: { phoneNumberId: string; accessToken: string; phoneNumber?: string }) {
@@ -650,8 +690,26 @@ export interface ApiAnalytics {
   recentActivity: ApiAnalyticsActivity[];
 }
 
-export function fetchAnalytics(range = 30) {
-  return request<ApiAnalytics>(`/api/analytics?range=${range}`);
+const cachedAnalyticsByRange = new Map<number, ApiAnalytics>();
+const inFlightAnalyticsByRange = new Map<number, Promise<ApiAnalytics>>();
+
+export function getCachedAnalytics(range = 30): ApiAnalytics | null {
+  return cachedAnalyticsByRange.get(range) ?? null;
+}
+
+export function fetchAnalytics(range = 30): Promise<ApiAnalytics> {
+  const existing = inFlightAnalyticsByRange.get(range);
+  if (existing) return existing;
+  const p = request<ApiAnalytics>(`/api/analytics?range=${range}`)
+    .then((data) => {
+      cachedAnalyticsByRange.set(range, data);
+      return data;
+    })
+    .finally(() => {
+      inFlightAnalyticsByRange.delete(range);
+    });
+  inFlightAnalyticsByRange.set(range, p);
+  return p;
 }
 
 export interface CourierStatus {
@@ -676,6 +734,12 @@ export function clearDashboardCache() {
   inFlightNotifications = null;
   cachedCourier = null;
   inFlightCourier = null;
+  cachedChannels = null;
+  inFlightChannels = null;
+  cachedCatalogSource = null;
+  inFlightCatalogSource = null;
+  cachedAnalyticsByRange.clear();
+  inFlightAnalyticsByRange.clear();
 }
 
 export function getCourier(): Promise<CourierStatus> {

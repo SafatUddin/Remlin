@@ -1,5 +1,6 @@
 import express from 'express';
 import path from 'path';
+import zlib from 'zlib';
 import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
 import bcrypt from 'bcryptjs';
@@ -172,6 +173,33 @@ async function startServer() {
   });
 
 
+  // Lightweight gzip/brotli compression for API JSON & text assets (> 1 KB)
+  app.use((req, res, next) => {
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    const useBrotli = /\bbr\b/.test(acceptEncoding);
+    const useGzip = !useBrotli && /\bgzip\b/.test(acceptEncoding);
+    if (!useBrotli && !useGzip) return next();
+
+    const origJson = res.json.bind(res);
+    res.json = ((body: any) => {
+      try {
+        const raw = Buffer.from(JSON.stringify(body), 'utf8');
+        if (raw.length < 1024) return origJson(body);
+        const compressed = useBrotli
+          ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } })
+          : zlib.gzipSync(raw, { level: 6 });
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', useBrotli ? 'br' : 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', String(compressed.length));
+        return res.send(compressed);
+      } catch {
+        return origJson(body);
+      }
+    }) as any;
+    next();
+  });
+
   app.use(express.json({
     limit: JSON_BODY_LIMIT,
     verify: (req: RequestWithRawBody, _res, buf) => {
@@ -208,9 +236,9 @@ async function startServer() {
   });
 
 
-  // Serve public folder for static assets
+  // Serve public folder for static assets with long-lived browser cache
   const publicPath = path.join(process.cwd(), 'public');
-  app.use('/assets', express.static(path.join(publicPath, 'assets')));
+  app.use('/assets', express.static(path.join(publicPath, 'assets'), { maxAge: '7d' }));
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== 'production') {
@@ -221,8 +249,25 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    // Block backend bundle and sourcemaps inside dist/ from ever being served publicly.
+    app.use((req, res, next) => {
+      const p = req.path.toLowerCase();
+      if (p === '/server.cjs' || p === '/server.cjs.map' || p.endsWith('.cjs') || p.endsWith('.map')) {
+        return res.status(404).end();
+      }
+      next();
+    });
+    // Hashed Vite bundles under /assets can be cached immutably for 1 year
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { maxAge: '1y', immutable: true }));
+    app.use(express.static(distPath, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    }));
     app.get('*', (req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

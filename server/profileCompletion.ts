@@ -91,6 +91,13 @@ export function isOnboardingAllowedRoute(method: string, path: string): boolean 
  * 403 with a machine-readable code for any route not in the onboarding allowlist.
  * Admin users bypass profile completion checks.
  */
+const PROFILE_COMPLETE_CACHE_TTL_MS = 30_000;
+const profileCompleteCache = new Map<string, { status: ProfileCompletionStatus; expiresAt: number }>();
+
+export function invalidateProfileCompletionCache(merchantId: string): void {
+  profileCompleteCache.delete(merchantId);
+}
+
 export async function requireProfileComplete(
   req: AuthedRequest,
   res: Response,
@@ -108,28 +115,40 @@ export async function requireProfileComplete(
   }
 
   try {
-    const [merchant, store] = await Promise.all([
-      prisma.merchant.findUnique({
-        where: { id: req.auth!.merchantId },
-        select: { name: true, email: true, phone: true },
-      }),
-      prisma.store.findUnique({
-        where: { merchantId: req.auth!.merchantId },
-        select: { name: true, businessProfile: true },
-      }),
-    ]);
+    const merchantId = req.auth!.merchantId;
+    const now = Date.now();
+    const cached = profileCompleteCache.get(merchantId);
+    let completion: ProfileCompletionStatus;
 
-    if (!merchant || !store) {
-      res.status(404).json({ error: 'Account not found' });
-      return;
+    if (cached && cached.expiresAt > now) {
+      completion = cached.status;
+    } else {
+      const [merchant, store] = await Promise.all([
+        prisma.merchant.findUnique({
+          where: { id: merchantId },
+          select: { name: true, email: true, phone: true },
+        }),
+        prisma.store.findUnique({
+          where: { merchantId },
+          select: { name: true, businessProfile: true },
+        }),
+      ]);
+
+      if (!merchant || !store) {
+        profileCompleteCache.delete(merchantId);
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+
+      completion = getProfileCompletionStatus(merchant, store);
+      profileCompleteCache.set(merchantId, { status: completion, expiresAt: now + PROFILE_COMPLETE_CACHE_TTL_MS });
     }
 
-    const { profileComplete, missingFields } = getProfileCompletionStatus(merchant, store);
-    if (!profileComplete) {
+    if (!completion.profileComplete) {
       res.status(403).json({
         error: 'Profile incomplete',
         code: 'PROFILE_INCOMPLETE',
-        missingFields,
+        missingFields: completion.missingFields,
       });
       return;
     }

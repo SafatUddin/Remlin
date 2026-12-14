@@ -9,6 +9,7 @@ import {
   isPasswordStrongEnough,
   establishMerchantSession,
   clearSessionCookie,
+  invalidateMerchantTokenCache,
   AuthTokenPayload,
 } from '../auth';
 import { getProfileCompletionStatus } from '../profileCompletion';
@@ -158,6 +159,7 @@ export function createAuthRouter(): express.Router {
         where: { id: req.auth!.merchantId },
         data: { tokenVersion: { increment: 1 } },
       });
+      invalidateMerchantTokenCache(req.auth!.merchantId);
       clearSessionCookie(res);
       res.json({ success: true });
     } catch {
@@ -259,7 +261,7 @@ export function createAuthRouter(): express.Router {
   });
 
   // Exchange a one-time Google login code for an HttpOnly session cookie + public profile.
-  router.post('/api/auth/google/exchange', async (req, res) => {
+  router.post('/api/auth/google/exchange', authLimiter, async (req, res) => {
     try {
       const { code } = req.body;
       if (!code || typeof code !== 'string') {

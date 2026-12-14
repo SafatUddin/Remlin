@@ -6,7 +6,7 @@ import BusinessProfileForm from './BusinessProfileForm';
 import CourierStep from './CourierStep';
 import PersonaStep from './PersonaStep';
 import { AIPersona } from '../types';
-import { getCourier } from '../lib/api';
+import { getCourier, getCachedCourier } from '../lib/api';
 import type { CourierStatus } from '../lib/api';
 
 interface OnboardingPageProps {
@@ -62,7 +62,7 @@ export default function OnboardingPage({
   conversationCount,
   onNavigate,
 }: OnboardingPageProps) {
-  const [courier, setCourier] = useState<CourierStatus | null>(null);
+  const [courier, setCourier] = useState<CourierStatus | null>(() => getCachedCourier());
   const [courierChecked, setCourierChecked] = useState(false);
   useEffect(() => {
     if (profileComplete && !courierChecked) {

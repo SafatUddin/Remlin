@@ -22,6 +22,7 @@ import {
   IMAGE_PLACEHOLDER_TEXT,
 } from '../conversationEngine';
 import { handleInboundCustomerMessage } from '../inboundBatcher';
+import type { SharedPostMedia } from '../postMediaUnderstanding';
 import { downloadInboundImage } from '../imageRecognition';
 import { saveChatImage } from '../mediaStorage';
 import { downloadInboundAudio, transcribeVoiceMessage } from '../voiceMessages';
@@ -55,7 +56,7 @@ export function createWebhooksRouter(): express.Router {
   });
 
 
-  async function handleIncomingMessengerMessage(pageId: string, senderPsid: string, messageText: string, externalMessageId: string, imageUrl?: string, imageBuffer?: Buffer, audioUrl?: string, audioBuffer?: Buffer) {
+  async function handleIncomingMessengerMessage(pageId: string, senderPsid: string, messageText: string, externalMessageId: string, imageUrl?: string, imageBuffer?: Buffer, audioUrl?: string, audioBuffer?: Buffer, sharedMedia?: SharedPostMedia) {
     if (!isProduction) {
       console.log('[WEBHOOK] handleIncomingMessengerMessage — messageId:', externalMessageId);
     }
@@ -98,17 +99,21 @@ export function createWebhooksRouter(): express.Router {
       });
     }
 
-    // Backfill the customer's real name/avatar if we don't have both yet, or if the
-    // stored avatar URL is old enough to have likely expired — covers brand-new
-    // conversations, older ones created before this profile lookup existed, and
-    // conversations whose Meta-issued avatar link has since gone stale.
+    // Backfill the customer's real name/avatar asynchronously so it NEVER delays the AI reply.
     if (isProfileBackfillDue(conversation)) {
-      const pageAccessToken = await getPageAccessTokenForStore(storeId);
-      const profile = pageAccessToken ? await fetchMessengerProfile(pageAccessToken, senderPsid) : { name: null, profilePicUrl: null };
-      const updateData: any = { avatarFetchedAt: new Date() };
-      if (profile.name) updateData.customerName = profile.name;
-      if (profile.profilePicUrl) updateData.avatarUrl = profile.profilePicUrl;
-      conversation = await prisma.conversation.update({ where: { id: conversation.id }, data: updateData });
+      const convId = conversation.id;
+      void (async () => {
+        try {
+          const pageAccessToken = await getPageAccessTokenForStore(storeId);
+          const profile = pageAccessToken ? await fetchMessengerProfile(pageAccessToken, senderPsid) : { name: null, profilePicUrl: null };
+          const updateData: any = { avatarFetchedAt: new Date() };
+          if (profile.name) updateData.customerName = profile.name;
+          if (profile.profilePicUrl) updateData.avatarUrl = profile.profilePicUrl;
+          await prisma.conversation.update({ where: { id: convId }, data: updateData });
+        } catch (err) {
+          console.error('Background Messenger profile backfill failed:', err);
+        }
+      })();
     }
 
     // Keep our own copy of the photo: channel media links expire / need the store's token.
@@ -116,7 +121,7 @@ export function createWebhooksRouter(): express.Router {
 
     try {
       await prisma.message.create({
-        data: { conversationId: conversation.id, sender: 'CUSTOMER', text: messageText, imageUrl: savedImageUrl || imageUrl, audioUrl, transcript, mediaType: audioUrl ? 'audio' : imageUrl ? 'image' : undefined, externalId: externalMessageId },
+        data: { conversationId: conversation.id, sender: 'CUSTOMER', text: messageText, imageUrl: savedImageUrl || imageUrl, audioUrl, transcript, mediaType: audioUrl ? 'audio' : imageUrl ? 'image' : sharedMedia ? sharedMedia.kind : undefined, externalId: externalMessageId },
       });
     } catch (err: any) {
       if (err.code === 'P2002') {
@@ -128,9 +133,9 @@ export function createWebhooksRouter(): express.Router {
     }
 
     const greetedInstead = await sendOpeningGreetingIfNew(isNewConversation, conversation);
-    // A photo is still matched against the catalog even when the greeting answered the first message.
-    if (!greetedInstead || imageBuffer) {
-      await handleInboundCustomerMessage(conversation, agentText, imageBuffer);
+    // A photo or shared post/video/Reel is still processed even when the greeting answered the first message.
+    if (!greetedInstead || imageBuffer || sharedMedia) {
+      await handleInboundCustomerMessage(conversation, agentText, imageBuffer, sharedMedia);
     }
   }
 
@@ -235,7 +240,7 @@ export function createWebhooksRouter(): express.Router {
     }
   }
 
-  async function handleIncomingInstagramMessage(igAccountId: string, senderIgUserId: string, messageText: string, externalMessageId: string, imageUrl?: string, imageBuffer?: Buffer, audioUrl?: string, audioBuffer?: Buffer) {
+  async function handleIncomingInstagramMessage(igAccountId: string, senderIgUserId: string, messageText: string, externalMessageId: string, imageUrl?: string, imageBuffer?: Buffer, audioUrl?: string, audioBuffer?: Buffer, sharedMedia?: SharedPostMedia) {
     const alreadyProcessed = await prisma.message.findUnique({ where: { externalId: externalMessageId } });
     if (alreadyProcessed) {
       console.log('Duplicate Instagram webhook event, skipping');
@@ -283,7 +288,7 @@ export function createWebhooksRouter(): express.Router {
 
     try {
       await prisma.message.create({
-        data: { conversationId: conversation.id, sender: 'CUSTOMER', text: messageText, imageUrl: savedImageUrl || imageUrl, audioUrl, transcript, mediaType: audioUrl ? 'audio' : imageUrl ? 'image' : undefined, externalId: externalMessageId },
+        data: { conversationId: conversation.id, sender: 'CUSTOMER', text: messageText, imageUrl: savedImageUrl || imageUrl, audioUrl, transcript, mediaType: audioUrl ? 'audio' : imageUrl ? 'image' : sharedMedia ? sharedMedia.kind : undefined, externalId: externalMessageId },
       });
     } catch (err: any) {
       if (err.code === 'P2002') {
@@ -294,9 +299,9 @@ export function createWebhooksRouter(): express.Router {
     }
 
     const greetedInstead = await sendOpeningGreetingIfNew(isNewConversation, conversation);
-    // A photo is still matched against the catalog even when the greeting answered the first message.
-    if (!greetedInstead || imageBuffer) {
-      await handleInboundCustomerMessage(conversation, agentText, imageBuffer);
+    // A photo or shared post/video/Reel is still processed even when the greeting answered the first message.
+    if (!greetedInstead || imageBuffer || sharedMedia) {
+      await handleInboundCustomerMessage(conversation, agentText, imageBuffer, sharedMedia);
     }
   }
 
@@ -321,7 +326,12 @@ const MESSENGER_THUMBS_UP_STICKER_IDS = new Set([
   '369239383222810', // Large thumbs-up
 ]);
 
-function extractMetaAttachments(attachments: any[] | undefined): { imageUrl?: string; audioUrl?: string; emojiText?: string } {
+function extractMetaAttachments(attachments: any[] | undefined): {
+  imageUrl?: string;
+  audioUrl?: string;
+  emojiText?: string;
+  sharedMedia?: SharedPostMedia;
+} {
   if (!Array.isArray(attachments) || attachments.length === 0) return {};
   const audioUrl = attachments.find((a: any) => a.type === 'audio')?.payload?.url;
   const imgAtt = attachments.find((a: any) => a.type === 'image');
@@ -331,6 +341,41 @@ function extractMetaAttachments(attachments: any[] | undefined): { imageUrl?: st
       return { audioUrl, emojiText: '👍' };
     }
     return { imageUrl: imgAtt.payload?.url, audioUrl };
+  }
+
+  // Shared Reels, videos, or Facebook/Instagram posts
+  const reelAtt = attachments.find((a: any) => a.type === 'ig_reel' || a.type === 'reel');
+  if (reelAtt) {
+    return {
+      audioUrl,
+      sharedMedia: {
+        kind: 'reel',
+        url: reelAtt.payload?.url,
+        title: reelAtt.payload?.title,
+      },
+    };
+  }
+  const videoAtt = attachments.find((a: any) => a.type === 'video');
+  if (videoAtt) {
+    return {
+      audioUrl,
+      sharedMedia: {
+        kind: 'video',
+        url: videoAtt.payload?.url,
+        title: videoAtt.payload?.title,
+      },
+    };
+  }
+  const shareAtt = attachments.find((a: any) => a.type === 'share' || a.type === 'fallback' || a.type === 'template');
+  if (shareAtt) {
+    const url = shareAtt.payload?.url || shareAtt.url;
+    const title = shareAtt.payload?.title || shareAtt.title;
+    if (url || title) {
+      return {
+        audioUrl,
+        sharedMedia: { kind: 'post', url, title },
+      };
+    }
   }
   return { audioUrl };
 }
@@ -342,11 +387,16 @@ function extractMetaAttachments(attachments: any[] | undefined): { imageUrl?: st
             const senderPsid = event.sender?.id;
             const rawText = event.message?.text;
             const messageId = event.message?.mid;
-            const { imageUrl, audioUrl, emojiText } = extractMetaAttachments(event.message?.attachments);
+            const { imageUrl, audioUrl, emojiText, sharedMedia } = extractMetaAttachments(event.message?.attachments);
             const messageText = rawText || emojiText;
-            if (!senderPsid || (!messageText && !imageUrl && !audioUrl) || !messageId || event.message?.is_echo) continue;
+            if (!senderPsid || (!messageText && !imageUrl && !audioUrl && !sharedMedia) || !messageId || event.message?.is_echo) continue;
 
-            await handleIncomingMessengerMessage(pageId, senderPsid, messageText || (audioUrl ? 'Customer sent a voice message.' : IMAGE_PLACEHOLDER_TEXT), messageId, imageUrl, undefined, audioUrl);
+            const fallbackText = audioUrl
+              ? 'Customer sent a voice message.'
+              : sharedMedia
+                ? `Customer shared a ${sharedMedia.kind}.${sharedMedia.title ? ` (${sharedMedia.title})` : ''}`
+                : IMAGE_PLACEHOLDER_TEXT;
+            await handleIncomingMessengerMessage(pageId, senderPsid, messageText || fallbackText, messageId, imageUrl, undefined, audioUrl, undefined, sharedMedia);
           }
 
           // Handle Facebook Post Comment webhooks (feed field)
@@ -421,11 +471,16 @@ function extractMetaAttachments(attachments: any[] | undefined): { imageUrl?: st
             const senderIgUserId = event.sender?.id;
             const rawText = event.message?.text;
             const messageId = event.message?.mid;
-            const { imageUrl, audioUrl, emojiText } = extractMetaAttachments(event.message?.attachments);
+            const { imageUrl, audioUrl, emojiText, sharedMedia } = extractMetaAttachments(event.message?.attachments);
             const messageText = rawText || emojiText;
-            if (!senderIgUserId || (!messageText && !imageUrl && !audioUrl) || !messageId || event.message?.is_echo) continue;
+            if (!senderIgUserId || (!messageText && !imageUrl && !audioUrl && !sharedMedia) || !messageId || event.message?.is_echo) continue;
 
-            await handleIncomingInstagramMessage(igAccountId, senderIgUserId, messageText || (audioUrl ? 'Customer sent a voice message.' : IMAGE_PLACEHOLDER_TEXT), messageId, imageUrl, undefined, audioUrl);
+            const fallbackText = audioUrl
+              ? 'Customer sent a voice message.'
+              : sharedMedia
+                ? `Customer shared a ${sharedMedia.kind}.${sharedMedia.title ? ` (${sharedMedia.title})` : ''}`
+                : IMAGE_PLACEHOLDER_TEXT;
+            await handleIncomingInstagramMessage(igAccountId, senderIgUserId, messageText || fallbackText, messageId, imageUrl, undefined, audioUrl, undefined, sharedMedia);
           }
 
           // Handle Instagram Post Comment webhooks (comments field)
