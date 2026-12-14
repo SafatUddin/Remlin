@@ -193,17 +193,17 @@ const tools: FunctionDeclaration[] = [
   },
   {
     name: 'flag_for_human_review',
-    description: 'Flag this conversation for human merchant review. Use this when: (1) customer complains or expresses frustration/dissatisfaction (both sharp complaints like "scam" and soft frustration like "ami hotasho"), (2) you genuinely cannot understand the customer\'s message, (3) customer needs help beyond your capabilities.',
+    description: 'Flag this conversation for human merchant review. Use this ONLY when: (1) customer explicitly complains or expresses genuine frustration/dissatisfaction (e.g. defective item, wrong delivery, "scam", "ami hotasho", "birokto", refund dispute), or (2) customer explicitly asks for a human or a complex request outside your capabilities. NEVER use this for greetings ("hi", "hello", "assalamualaikum", "achen?"), voice-transcript greetings, or normal questions like "what do you sell?" or price inquiries.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         reason: {
           type: Type.STRING,
-          description: 'Brief explanation of why this needs human review (e.g., "customer complaint", "unclear message", "complex request")',
+          description: 'Brief explanation of why this needs human review (e.g., "product quality complaint", "refund dispute", "complex request")',
         },
         isComplaint: {
           type: Type.BOOLEAN,
-          description: 'True if this is a customer complaint or frustration',
+          description: 'True ONLY if the customer is genuinely complaining or expressing anger/frustration about a product, order, or service. Must be false for greetings, general store questions, or unclear messages.',
         },
       },
       required: ['reason', 'isComplaint'],
@@ -520,6 +520,122 @@ ${catalogText || 'No products available.'}${imageContext ? `
 CUSTOMER PHOTO (verified by the system — the customer's latest message refers to this photo):
 ${imageContext}` : ''}`;
 
+const PRIMARY_AGENT_MODEL = process.env.AGENT_MODEL || 'gemini-3.5-flash-lite';
+const FALLBACK_AGENT_MODEL = 'gemini-2.5-flash';
+
+async function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function generateContentWithRetry(
+  client: GoogleGenAI,
+  params: { contents: Content[]; config: any },
+): Promise<{ response: any; modelUsed: string }> {
+  const attempts: { model: string; delayMs: number }[] = [
+    { model: PRIMARY_AGENT_MODEL, delayMs: 0 },
+    { model: PRIMARY_AGENT_MODEL, delayMs: 400 },
+    { model: FALLBACK_AGENT_MODEL, delayMs: 900 },
+  ];
+
+  let lastError: any;
+  for (let i = 0; i < attempts.length; i++) {
+    const { model, delayMs } = attempts[i];
+    if (delayMs > 0) await sleep(delayMs);
+    try {
+      const response = await client.models.generateContent({
+        model,
+        contents: params.contents,
+        config: params.config,
+      });
+      if (response?.candidates?.[0]?.content) {
+        return { response, modelUsed: model };
+      }
+      lastError = new Error(`Empty response candidate from ${model}`);
+    } catch (err: any) {
+      lastError = err;
+      console.warn(`Agent generateContent attempt ${i + 1} (${model}) failed:`, err?.message || err);
+    }
+  }
+  throw lastError || new Error('All Gemini attempts failed');
+}
+
+// Double-check guard before allowing any conversation to be marked as a complaint.
+// Pass 1 evaluates the customer's actual message independently; if Pass 1 says true,
+// Pass 2 challenges that verdict by verifying the quoted evidence really expresses a
+// complaint/frustration rather than a greeting, store question, or voice-transcript typo.
+async function verifyGenuineComplaint(
+  client: GoogleGenAI,
+  latestMessage: string,
+  history: ConversationHistoryItem[],
+  flaggedReason: string,
+): Promise<{ confirmed: boolean; reason: string }> {
+  const recentContext = [
+    ...history.slice(-4).map((h) => `${h.sender === 'customer' ? 'Customer' : 'Assistant'}: ${h.text}`),
+    `Customer: ${latestMessage}`,
+  ].join('\n');
+
+  const parseJsonVerdict = (raw: string | undefined): any => {
+    if (!raw) return null;
+    const match = raw.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    try {
+      return JSON.parse(match[0]);
+    } catch {
+      return null;
+    }
+  };
+
+  // Pass 1: Strict intent classification
+  try {
+    const pass1Prompt = `You are a strict QA auditor reviewing whether a customer message was FALSELY flagged as a complaint.
+
+Conversation:
+${recentContext}
+
+Flagged reason: ${flaggedReason || 'unspecified'}
+
+Rules:
+- Return isComplaint=true ONLY if the customer is genuinely complaining about a defective/wrong product, bad service, late/failed delivery, scam/fraud, refund/return dispute, or clearly expressing anger/frustration (e.g. "scam", "fraud", "broken", "worst service", "ami hotasho", "birokto", "taka ferot den").
+- Return isComplaint=false for: greetings ("hi", "hello", "assalamualaikum", "bhai achen?", "aapachen?"), general questions ("what do you sell", "ki ki ache", "price koto", "shop kothay"), normal product/order inquiries, or noisy voice-message transcripts that are just greetings/questions.
+
+Respond ONLY with JSON: {"isComplaint": true|false, "evidenceQuote": "exact short quote from customer or empty string", "explanation": "short reason"}`;
+
+    const { response: r1 } = await generateContentWithRetry(client, {
+      contents: [{ role: 'user', parts: [{ text: pass1Prompt }] }],
+      config: { temperature: 0.0, responseMimeType: 'application/json' },
+    });
+    const v1 = parseJsonVerdict(r1.text);
+    if (!v1 || v1.isComplaint !== true || !String(v1.evidenceQuote || '').trim()) {
+      return { confirmed: false, reason: v1?.explanation || 'Pass 1 overruled false complaint' };
+    }
+
+    // Pass 2: Second-opinion challenge verifying the evidence quote is truly a complaint
+    const pass2Prompt = `Second-opinion verification: A previous check marked this customer message as a COMPLAINT based on the quote "${v1.evidenceQuote}".
+
+Customer's latest message:
+"${latestMessage}"
+
+Ask yourself carefully: Could this quote simply be a polite greeting (in English, Bangla, or Banglish), a question about what the store sells, a price/product question, or a minor voice-transcription typo?
+- If YES (it could be a greeting, question, or harmless typo), return {"confirmed": false, "explanation": "..."}.
+- Return {"confirmed": true, "explanation": "..."} ONLY if the customer is unmistakably unhappy, angry, dissatisfied, or reporting a real problem with an order/product/service.
+
+Respond ONLY with JSON: {"confirmed": true|false, "explanation": "short reason"}`;
+
+    const { response: r2 } = await generateContentWithRetry(client, {
+      contents: [{ role: 'user', parts: [{ text: pass2Prompt }] }],
+      config: { temperature: 0.0, responseMimeType: 'application/json' },
+    });
+    const v2 = parseJsonVerdict(r2.text);
+    if (v2 && v2.confirmed === true) {
+      return { confirmed: true, reason: v2.explanation || flaggedReason };
+    }
+    return { confirmed: false, reason: v2?.explanation || 'Pass 2 overruled false complaint' };
+  } catch (err: any) {
+    console.warn('Complaint verification check failed; defaulting to non-complaint:', err?.message || err);
+    return { confirmed: false, reason: 'Verification failed; defaulting to non-complaint' };
+  }
+}
+
   if (!ai) {
     // Fallback to simple response if Gemini not available
     const fallbackMeta = normalizeAiMeta({
@@ -532,7 +648,7 @@ ${imageContext}` : ''}`;
     });
     return {
       replyText: "I'm currently unable to process your request. A team member will assist you shortly.",
-      isComplaint: true,
+      isComplaint: false,
       cartAction: { action: 'none', sku: '', quantity: 0 },
       suggestedProductsSKUs: [],
       extractedAddress: '',
@@ -556,8 +672,7 @@ ${imageContext}` : ''}`;
       { role: 'user', parts: [{ text: message }] },
     ];
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.5-flash-lite',
+    const { response, modelUsed } = await generateContentWithRetry(ai, {
       contents: contentsPayload,
       config: {
         systemInstruction,
@@ -589,8 +704,7 @@ ${imageContext}` : ''}`;
     // customer-facing reply with tools disabled — instead of falling back to a canned line.
     if (toolCalls.length > 0 && !replyText.trim()) {
       try {
-        const followUp = await ai.models.generateContent({
-          model: 'gemini-3.5-flash-lite',
+        const { response: followUp } = await generateContentWithRetry(ai, {
           contents: [
             ...contentsPayload,
             candidateContent,
@@ -632,7 +746,7 @@ ${imageContext}` : ''}`;
       orderCancelled: false,
       cancelOrderRefs: [],
       showImageForSku: '',
-      model: 'gemini-3.5-flash-lite',
+      model: modelUsed,
       latencyMs: 0,
       responseTokens: 0,
       promptTokens: 0,
@@ -649,6 +763,8 @@ ${imageContext}` : ''}`;
     result.responseTokens = Number.isFinite(detectedResponseTokens) ? detectedResponseTokens : 0;
     result.promptTokens = Number.isFinite(detectedPromptTokens) ? detectedPromptTokens : 0;
     result.latencyMs = Date.now() - startedAt;
+
+    let flaggedReason = '';
 
     // Process each tool call
     for (const toolCall of toolCalls) {
@@ -697,6 +813,7 @@ ${imageContext}` : ''}`;
 
         case 'flag_for_human_review':
           result.isComplaint = args.isComplaint || false;
+          flaggedReason = typeof args.reason === 'string' ? args.reason : '';
           break;
 
         case 'ask_for_quantity':
@@ -709,17 +826,45 @@ ${imageContext}` : ''}`;
       }
     }
 
+    // Multi-pass self-check: if the agent tried to mark this conversation as a complaint,
+    // double-check with two independent passes. If it was a false positive (e.g. greeting or
+    // general store question), overrule the complaint flag AND regenerate a proper answer!
+    if (result.isComplaint) {
+      const verdict = await verifyGenuineComplaint(ai, message, history, flaggedReason);
+      if (!verdict.confirmed) {
+        console.log(`Overruled false complaint flag (${verdict.reason}) for message: "${message.slice(0, 80)}"`);
+        result.isComplaint = false;
+        try {
+          const nonComplaintTools = tools.filter((t) => t.name !== 'flag_for_human_review');
+          const { response: retryResp } = await generateContentWithRetry(ai, {
+            contents: contentsPayload,
+            config: {
+              systemInstruction: `${systemInstruction}\n\nIMPORTANT: This customer message is NOT a complaint. Answer them warmly, directly, and helpfully using your store knowledge and product catalog in the same language/script they used.`,
+              temperature: 0.4,
+              tools: [{ functionDeclarations: nonComplaintTools }],
+            },
+          });
+          const retryText = (retryResp?.text || '').trim();
+          if (retryText) {
+            result.replyText = retryText;
+          }
+        } catch (retryErr: any) {
+          console.warn('Failed to regenerate reply after overruling false complaint:', retryErr?.message || retryErr);
+        }
+      }
+    }
+
     // Grounding check for prices
     const groundedAmounts = collectGroundedAmounts(catalog, orderState);
     const ungrounded = findUngroundedAmounts(result.replyText, groundedAmounts);
     
     if (ungrounded.length > 0) {
-      // Price hallucination detected - flag for review
+      // Price hallucination detected - keep safe fallback, but do NOT mark as a customer complaint
       result.replyText = "Let me double-check that and get back to you shortly — a team member will confirm the exact amount.";
-      result.isComplaint = true;
+      result.isComplaint = false;
     }
 
-    result.model = 'gemini-3.5-flash-lite';
+    result.model = modelUsed;
     result.fallback = false;
     result.fallbackReason = undefined;
 
@@ -736,10 +881,10 @@ ${imageContext}` : ''}`;
       fallbackReason: 'gemini_error',
     });
     
-    // Fallback response
+    // Fallback response — transient AI/API errors are NOT customer complaints
     return {
       replyText: "I want to make sure I get this right for you — a team member will follow up shortly.",
-      isComplaint: true,
+      isComplaint: false,
       cartAction: { action: 'none', sku: '', quantity: 0 },
       suggestedProductsSKUs: [],
       extractedAddress: '',
