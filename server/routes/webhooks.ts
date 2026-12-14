@@ -315,15 +315,35 @@ export function createWebhooksRouter(): express.Router {
     try {
       const body = req.body;
 
+const MESSENGER_THUMBS_UP_STICKER_IDS = new Set([
+  '369239263222822', // Small thumbs-up like button
+  '369239343222814', // Medium thumbs-up
+  '369239383222810', // Large thumbs-up
+]);
+
+function extractMetaAttachments(attachments: any[] | undefined): { imageUrl?: string; audioUrl?: string; emojiText?: string } {
+  if (!Array.isArray(attachments) || attachments.length === 0) return {};
+  const audioUrl = attachments.find((a: any) => a.type === 'audio')?.payload?.url;
+  const imgAtt = attachments.find((a: any) => a.type === 'image');
+  if (imgAtt) {
+    const stickerId = imgAtt.payload?.sticker_id != null ? String(imgAtt.payload.sticker_id) : '';
+    if (stickerId && MESSENGER_THUMBS_UP_STICKER_IDS.has(stickerId)) {
+      return { audioUrl, emojiText: '👍' };
+    }
+    return { imageUrl: imgAtt.payload?.url, audioUrl };
+  }
+  return { audioUrl };
+}
+
       if (body.object === 'page') {
         for (const entry of body.entry || []) {
           const pageId = entry.id;
           for (const event of entry.messaging || []) {
             const senderPsid = event.sender?.id;
-            const messageText = event.message?.text;
+            const rawText = event.message?.text;
             const messageId = event.message?.mid;
-            const imageUrl = event.message?.attachments?.find((attachment: any) => attachment.type === 'image')?.payload?.url;
-            const audioUrl = event.message?.attachments?.find((attachment: any) => attachment.type === 'audio')?.payload?.url;
+            const { imageUrl, audioUrl, emojiText } = extractMetaAttachments(event.message?.attachments);
+            const messageText = rawText || emojiText;
             if (!senderPsid || (!messageText && !imageUrl && !audioUrl) || !messageId || event.message?.is_echo) continue;
 
             await handleIncomingMessengerMessage(pageId, senderPsid, messageText || (audioUrl ? 'Customer sent a voice message.' : IMAGE_PLACEHOLDER_TEXT), messageId, imageUrl, undefined, audioUrl);
@@ -399,10 +419,10 @@ export function createWebhooksRouter(): express.Router {
           const igAccountId = entry.id;
           for (const event of entry.messaging || []) {
             const senderIgUserId = event.sender?.id;
-            const messageText = event.message?.text;
+            const rawText = event.message?.text;
             const messageId = event.message?.mid;
-            const imageUrl = event.message?.attachments?.find((attachment: any) => attachment.type === 'image')?.payload?.url;
-            const audioUrl = event.message?.attachments?.find((attachment: any) => attachment.type === 'audio')?.payload?.url;
+            const { imageUrl, audioUrl, emojiText } = extractMetaAttachments(event.message?.attachments);
+            const messageText = rawText || emojiText;
             if (!senderIgUserId || (!messageText && !imageUrl && !audioUrl) || !messageId || event.message?.is_echo) continue;
 
             await handleIncomingInstagramMessage(igAccountId, senderIgUserId, messageText || (audioUrl ? 'Customer sent a voice message.' : IMAGE_PLACEHOLDER_TEXT), messageId, imageUrl, undefined, audioUrl);

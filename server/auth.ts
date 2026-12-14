@@ -13,10 +13,10 @@ const JWT_VERIFY_OPTIONS: jwt.VerifyOptions = {
 
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Merchant session lifetime. Independent of OAuth state / handoff tokens (signState).
-export const MERCHANT_SESSION_EXPIRES_IN = '24h';
+// Merchant session lifetime (30 days). Independent of OAuth state / handoff tokens (signState).
+export const MERCHANT_SESSION_EXPIRES_IN = '30d';
 export const SESSION_COOKIE_NAME = 'shopmate_session';
-const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_PASSWORD_LENGTH = 128;
@@ -74,11 +74,13 @@ export function readSessionToken(req: Request): string | null {
 
 /** HttpOnly session cookie — JWT is never exposed to frontend JavaScript. */
 export function setSessionCookie(res: Response, token: string): void {
+  const expiresAt = new Date(Date.now() + SESSION_MAX_AGE_MS).toUTCString();
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     `Max-Age=${Math.floor(SESSION_MAX_AGE_MS / 1000)}`,
+    `Expires=${expiresAt}`,
     'SameSite=Lax',
   ];
   if (isProduction) {

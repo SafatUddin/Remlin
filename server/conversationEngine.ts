@@ -285,16 +285,25 @@ export async function generateAndStoreAgentReply(
     imageMatch = await recognizeCatalogImage(customerImage, buildRecognitionCatalog(products), hasCustomerWords ? customerText : '', precomputedMatch);
     imageMatchedProduct = imageMatch.sku ? products.find((p) => p.sku === imageMatch!.sku) : undefined;
     if (!isProduction) {
-      console.log('[IMAGE MATCH]', JSON.stringify({ match: imageMatch.match, sku: imageMatch.sku, confidence: imageMatch.confidence, intent: imageMatch.intent }));
+      console.log('[IMAGE MATCH]', JSON.stringify({ match: imageMatch.match, sku: imageMatch.sku, confidence: imageMatch.confidence, intent: imageMatch.intent, emojiDescription: imageMatch.emojiDescription }));
     }
-    if (imageMatch.match === 'exact' && imageMatchedProduct) {
+    if (imageMatch.match === 'emoji') {
+      // Treat stickers/emoji images as regular emoji messages, NOT product photos.
+      const emojiLabel = imageMatch.emojiDescription || '👍';
+      agentCustomerText = hasCustomerWords
+        ? `${customerText.replace(IMAGE_PLACEHOLDER_TEXT, '').trim()} ${emojiLabel}`.trim()
+        : emojiLabel;
+      imageMatch = null;
+      imageContext = undefined;
+    } else if (imageMatch.match === 'exact' && imageMatchedProduct) {
       imageContext = `The photo is an EXACT match for: ${describeProduct(imageMatchedProduct)}. Answer the customer's request about this product; its photo is sent automatically.`;
+      agentCustomerText += ` ${imageMatchedProduct.name}`;
     } else if (imageMatch.match === 'similar' && imageMatchedProduct) {
       imageContext = `We do NOT have the exact product in the photo. The closest similar product is: ${describeProduct(imageMatchedProduct)}. Tell the customer we don't have that exact item, offer this similar one (name, price, color) and answer their request about it; its photo is sent automatically.`;
+      agentCustomerText += ` ${imageMatchedProduct.name}`;
     } else {
       imageContext = 'No product in the catalog resembles the photo. Tell the customer we don\'t have it and ask what they are looking for. Never invent a product.';
     }
-    agentCustomerText += imageMatchedProduct ? ` ${imageMatchedProduct.name}` : '';
   }
   // Cap history sent to the model — an unbounded prompt grows with every message in a
   // long-running conversation, which slows down local LLM inference noticeably.

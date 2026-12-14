@@ -70,14 +70,16 @@ export interface ImageMatchCandidate {
 export type ImageIntent = 'inquiry' | 'purchase' | 'question' | 'inventory_request';
 
 export interface ImageRecognitionResult {
-  /** exact = same product; similar = closest alternative of the same kind; none = nothing comparable */
-  match: 'exact' | 'similar' | 'none' | 'unavailable';
+  /** exact = same product; similar = closest alternative of the same kind; none = nothing comparable; emoji = chat emoji/sticker/reaction (not a product photo) */
+  match: 'exact' | 'similar' | 'none' | 'emoji' | 'unavailable';
   sku: string | null;
   confidence: number;
   candidates: ImageMatchCandidate[];
   intent: ImageIntent;
   /** Main color visible in the customer's photo, when the model could tell. */
   detectedColor?: string;
+  /** Short emoji/sticker description when match === 'emoji' (e.g. "👍 (thumbs up)"). */
+  emojiDescription?: string;
 }
 
 /** Result of comparing the photo with the catalog (independent of what the customer wrote). */
@@ -279,12 +281,66 @@ async function describeCustomerImage(image: ImagePart): Promise<string[]> {
  * the customer's words. Reports the closest product as "similar" when no identical one exists.
  * Can be started as soon as the photo arrives (see inboundBatcher).
  */
+async function detectEmojiOrSticker(image: ImagePart): Promise<{ isEmojiOrSticker: boolean; description?: string }> {
+  if (!ai) return { isEmojiOrSticker: false };
+  try {
+    const response = await generateWithRetry({
+      contents: [{
+        role: 'user',
+        parts: [
+          {
+            text: 'Is this image a chat emoji, reaction icon (like a Facebook thumbs-up, heart, smiley, waving hand), or decorative chat sticker rather than a real photo/screenshot of a physical product to buy? Return JSON.',
+          },
+          image,
+        ],
+      }],
+      config: {
+        temperature: 0,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            isEmojiOrSticker: { type: Type.BOOLEAN },
+            description: { type: Type.STRING, description: 'If true, the matching Unicode emoji + brief meaning (e.g. "👍 (thumbs up)", "❤️ (heart)", "😂 (laughing sticker)").' },
+          },
+          required: ['isEmojiOrSticker'],
+        },
+      },
+    });
+    const parsed = JSON.parse(response.text || '{}');
+    if (parsed.isEmojiOrSticker === true) {
+      return {
+        isEmojiOrSticker: true,
+        description: typeof parsed.description === 'string' && parsed.description.trim()
+          ? parsed.description.trim().slice(0, 80)
+          : 'emoji/sticker',
+      };
+    }
+    return { isEmojiOrSticker: false };
+  } catch {
+    return { isEmojiOrSticker: false };
+  }
+}
+
 export async function matchCatalogImage(image: Buffer, catalog: ImageRecognitionCatalogItem[]): Promise<VisualMatch> {
   const imageType = validateInboundImage(image);
   if (!imageType || !ai) return { match: 'unavailable', sku: null, confidence: 0, candidates: [] };
-  if (catalog.length === 0) return { match: 'none', sku: null, confidence: 0, candidates: [] };
 
   const customerPart: ImagePart = { inlineData: { mimeType: imageType.mime, data: image.toString('base64') } };
+  // First check if this is a chat emoji/sticker (e.g. Facebook 👍 like sticker) so we never
+  // treat reaction icons as a product photo and say "we don't have this product".
+  const emojiCheck = await detectEmojiOrSticker(customerPart);
+  if (emojiCheck.isEmojiOrSticker) {
+    return {
+      match: 'emoji',
+      sku: null,
+      confidence: 1,
+      candidates: [],
+      emojiDescription: emojiCheck.description,
+    };
+  }
+
+  if (catalog.length === 0) return { match: 'none', sku: null, confidence: 0, candidates: [] };
   try {
     const pool = catalog.length > MAX_COMPARE_PRODUCTS
       ? shortlistCatalog(catalog, await describeCustomerImage(customerPart))
