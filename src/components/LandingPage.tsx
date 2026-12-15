@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Tab } from '../types';
+import { CONTACT_EMAIL, contactMailto } from '../../shared/contact';
 
 interface LandingPageProps {
   onNavigate: (tab: Tab) => void;
@@ -993,6 +994,23 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
           gap: 9px;
         }
 
+        .demo-footer__contact {
+          margin: 0;
+          font-size: 15px;
+          font-weight: 300;
+          color: var(--demo-text-muted);
+        }
+
+        .demo-footer__contact a {
+          color: inherit;
+          text-decoration: underline;
+          text-underline-offset: 3px;
+        }
+
+        .demo-footer__contact a:hover {
+          opacity: 0.75;
+        }
+
         .demo-footer__landscape {
           position: absolute;
           left: calc(50% - 1047.5px);
@@ -1396,7 +1414,7 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
           </video>
         </div>
 
-        <img className="demo-hero__landscape" src="/assets/grass.png" alt="" aria-hidden="true" />
+        <img className="demo-hero__landscape" src="/assets/grass.webp" alt="" aria-hidden="true" decoding="async" />
       </section>
 
       <div className="demo-page">
@@ -1447,14 +1465,14 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
                 </p>
               </div>
               <div className="demo-feature__media demo-feature__media--right">
-                <img className="demo-img-always" src="/assets/always-on.png" alt="Laptop showing a Remlin chat in a pixel-art meadow" />
+                <img className="demo-img-always" src="/assets/always-on.webp" loading="lazy" decoding="async" alt="Laptop showing a Remlin chat in a pixel-art meadow" />
               </div>
             </article>
 
             {/* One-Click Checkout */}
             <article className="demo-feature">
               <div className="demo-feature__media demo-feature__media--left">
-                <img className="demo-img-checkout" src="/assets/checkout.png" alt="Shoppers on their phones with parcels parachuting over a city" />
+                <img className="demo-img-checkout" src="/assets/checkout.webp" loading="lazy" decoding="async" alt="Shoppers on their phones with parcels parachuting over a city" />
               </div>
               <div className="demo-feature__text demo-feature__text--checkout">
                 <h3 className="demo-feature__title">One-click checkout</h3>
@@ -1634,13 +1652,19 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
             <button className="demo-btn demo-btn--primary demo-btn--cta" onClick={() => onNavigate('signup')}>
               Get started for free
             </button>
-            <button className="demo-btn demo-btn--light demo-btn--cta-light">
+            <button
+              className="demo-btn demo-btn--light demo-btn--cta-light"
+              onClick={() => { window.location.href = contactMailto('Schedule a call'); }}
+            >
               Schedule a call
             </button>
           </div>
+          <p className="demo-footer__contact">
+            Questions? <a href={contactMailto()}>{CONTACT_EMAIL}</a>
+          </p>
         </div>
         <div className="demo-footer__landscape" aria-hidden="true">
-          <img src="/assets/footer-landscape.png" alt="" />
+          <img src="/assets/footer-landscape.webp" loading="lazy" decoding="async" alt="" />
         </div>
       </footer>
     </div>

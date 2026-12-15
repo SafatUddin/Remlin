@@ -1,4 +1,4 @@
-import { Type, FunctionDeclaration, FunctionCallingConfigMode, type Content } from '@google/genai';
+import { Type, FunctionDeclaration, FunctionCallingConfigMode, type Content, type GoogleGenAI } from '@google/genai';
 import { ai } from './gemini';
 import { detectReplyLanguage, replyTexts, type ReplyLanguage } from './replyLanguage';
 import { formatPrice, mostCommonCurrency } from '../shared/currency';
@@ -574,7 +574,7 @@ async function generateContentWithRetry(
 async function verifyGenuineComplaint(
   client: GoogleGenAI,
   latestMessage: string,
-  history: ConversationHistoryItem[],
+  history: AgentHistoryItem[],
   flaggedReason: string,
 ): Promise<{ confirmed: boolean; reason: string }> {
   const recentContext = [

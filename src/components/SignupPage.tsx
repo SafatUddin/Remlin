@@ -4,6 +4,10 @@ import { Eye, EyeOff, ArrowRight, Check, CreditCard, Zap } from 'lucide-react';
 import { RemlinLogo } from './RemlinLogo';
 import { Tab } from '../types';
 import { signup, getGoogleConnectUrl, AuthResponse } from '../lib/api';
+import { CONTACT_EMAIL, contactMailto } from '../../shared/contact';
+
+// Keep in step with MIN_PASSWORD_LENGTH in server/auth.ts.
+const MIN_PASSWORD_LENGTH = 8;
 
 interface SignupPageProps {
   onNavigate: (tab: Tab) => void;
@@ -23,18 +27,30 @@ export default function SignupPage({ onNavigate, onSignupSuccess }: SignupPagePr
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!agreeTerms) return;
+    if (!agreeTerms || isLoading) return;
+
+    // Catch the most common mistake before a round trip.
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      setSignupError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
+      return;
+    }
 
     setSignupError('');
     setIsLoading(true);
     try {
-      const auth = await signup({ fullName, businessName, email, password });
+      const auth = await signup({
+        fullName: fullName.trim(),
+        businessName: businessName.trim(),
+        email: email.trim(),
+        password,
+        phone: mobileNumber.trim() || undefined,
+      });
       onSignupSuccess(auth);
     } catch (err: any) {
       setSignupError(err.message || 'Failed to create account. Please try again.');
-    } finally {
       setIsLoading(false);
     }
+    // On success this page unmounts; leaving isLoading set also blocks a double-submit.
   };
 
   return (
@@ -120,7 +136,7 @@ export default function SignupPage({ onNavigate, onSignupSuccess }: SignupPagePr
           {/* Form */}
           <form onSubmit={handleSubmit} className="space-y-5">
             {signupError && (
-              <div className="bg-[#ea4335]/10 border border-[#ea4335]/20 text-[#ea4335] text-[11px] p-2.5 rounded text-center font-sans">
+              <div role="alert" className="bg-[#ea4335]/10 border border-[#ea4335]/20 text-[#ea4335] text-[11px] p-2.5 rounded text-center font-sans">
                 {signupError}
               </div>
             )}
@@ -135,6 +151,7 @@ export default function SignupPage({ onNavigate, onSignupSuccess }: SignupPagePr
                   id="full-name"
                   type="text"
                   required
+                  autoComplete="name"
                   placeholder="John Doe"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
@@ -149,6 +166,7 @@ export default function SignupPage({ onNavigate, onSignupSuccess }: SignupPagePr
                   id="business-name"
                   type="text"
                   required
+                  autoComplete="organization"
                   placeholder="Acme Corp"
                   value={businessName}
                   onChange={(e) => setBusinessName(e.target.value)}
@@ -161,12 +179,13 @@ export default function SignupPage({ onNavigate, onSignupSuccess }: SignupPagePr
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <label className="font-sans text-[9px] font-bold text-white/50 uppercase tracking-[0.15em] block" htmlFor="mobile-number">
-                  Mobile Number
+                  Mobile Number <span className="normal-case tracking-normal font-medium text-white/30">(optional)</span>
                 </label>
-                <input 
+                <input
                   id="mobile-number"
                   type="tel"
-                  placeholder="+1 (555) 000-0000"
+                  autoComplete="tel"
+                  placeholder="+880 1XXX XXXXXX"
                   value={mobileNumber}
                   onChange={(e) => setMobileNumber(e.target.value)}
                   className="w-full bg-[#161618] border border-white/[0.06] rounded px-3.5 py-2.5 text-xs text-white placeholder-white/20 focus:border-white/20 transition-all outline-none"
@@ -180,6 +199,7 @@ export default function SignupPage({ onNavigate, onSignupSuccess }: SignupPagePr
                   id="email"
                   type="email"
                   required
+                  autoComplete="email"
                   placeholder="john@acme.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -197,13 +217,16 @@ export default function SignupPage({ onNavigate, onSignupSuccess }: SignupPagePr
                 id="password"
                 type={showPassword ? 'text' : 'password'}
                 required
-                placeholder="••••••••••••"
+                minLength={MIN_PASSWORD_LENGTH}
+                autoComplete="new-password"
+                placeholder="At least 8 characters"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="w-full bg-[#161618] border border-white/[0.06] rounded px-3.5 py-2.5 text-xs text-white placeholder-white/20 focus:border-white/20 transition-all outline-none pr-10"
               />
-              <button 
+              <button
                 type="button"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
                 onClick={() => setShowPassword(!showPassword)}
                 className="absolute right-3 top-[32px] text-white/30 hover:text-white transition-colors cursor-pointer"
               >
@@ -223,9 +246,9 @@ export default function SignupPage({ onNavigate, onSignupSuccess }: SignupPagePr
               />
               <label className="text-xs text-white/50 leading-tight cursor-pointer select-none" htmlFor="terms">
                 I agree to the{' '}
-                <a href="#" className="text-white hover:underline transition-all font-semibold">Terms of Service</a>
+                <a href="/terms" target="_blank" rel="noopener noreferrer" className="text-white hover:underline transition-all font-semibold">Terms of Service</a>
                 {' '}and{' '}
-                <a href="#" className="text-white hover:underline transition-all font-semibold">Privacy Policy</a>.
+                <a href="/privacy" target="_blank" rel="noopener noreferrer" className="text-white hover:underline transition-all font-semibold">Privacy Policy</a>.
               </label>
             </div>
 
@@ -278,6 +301,10 @@ export default function SignupPage({ onNavigate, onSignupSuccess }: SignupPagePr
               >
                 Sign In
               </button>
+            </p>
+
+            <p className="text-[11px] text-white/40 font-sans">
+              Questions? <a href={contactMailto()} className="text-white/70 hover:text-white hover:underline transition-colors">{CONTACT_EMAIL}</a>
             </p>
 
             <div className="flex justify-center gap-6 text-white/30 text-[9px] font-sans uppercase tracking-wider font-bold">

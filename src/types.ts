@@ -63,6 +63,11 @@ export interface Conversation {
   orderConfirmationRequested?: boolean;
   suggestedProducts?: string[];
   orders?: ApiOrder[];
+  /** A person needs to take over (customer asked for one, or a complaint was confirmed). */
+  needsHuman?: boolean;
+  handoffReason?: 'customer_request' | 'complaint' | 'merchant';
+  handoffSummary?: string;
+  handoffAt?: string;
 }
 
 export interface Integration {

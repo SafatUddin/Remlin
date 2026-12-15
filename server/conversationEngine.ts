@@ -40,6 +40,7 @@ import {
 import { createOrderForConversation } from './orderCreation';
 import { extractPhone, splitContactDetails } from './contactDetails';
 import { detectReplyLanguage, replyTexts } from './replyLanguage';
+import { isHumanRequest, requestHandoff, handoffAckText } from './handoff';
 import { matchCatalogImage, recognizeCatalogImage, type ImageRecognitionResult, type VisualMatch } from './imageRecognition';
 import { headerTokens } from '../shared/catalogColumns';
 import { formatKnowledgeForPrompt, selectRelevantKnowledge } from './knowledgeBase';
@@ -246,6 +247,28 @@ export async function generateAndStoreAgentReply(
   // A new customer message brings an archived chat back to the main inbox so it isn't missed.
   if (currentConversation.isArchived) {
     await prisma.conversation.update({ where: { id: conversation.id }, data: { isArchived: false } });
+  }
+
+  // The customer asked for a person: hand the chat to the merchant instead of letting the AI
+  // answer. In autopilot the customer gets one acknowledgement so they know someone's coming;
+  // in manual mode the merchant is already in charge, so the flag alone is enough.
+  if (!currentConversation.needsHuman && isHumanRequest(customerText)) {
+    const claimed = await requestHandoff(conversation.id, 'customer_request');
+    if (claimed) {
+      if (currentConversation.status === 'AI_MANAGED') {
+        const earlierCustomerTexts = recentMessages
+          .filter((m) => m.sender === 'CUSTOMER')
+          .map((m) => m.text)
+          .reverse();
+        const ack = handoffAckText(detectReplyLanguage(customerText, earlierCustomerTexts));
+        await prisma.message.create({
+          data: { conversationId: conversation.id, sender: 'AI', text: ack, meta: { model: 'handoff' } as any, pending: false },
+        });
+        await prisma.conversation.update({ where: { id: conversation.id }, data: { lastMessageAt: new Date() } });
+        await deliverAgentReply(conversation, ack);
+      }
+      return;
+    }
   }
 
   const persona = {
@@ -930,6 +953,12 @@ export async function generateAndStoreAgentReply(
   }
 
   if (isAutopilot) await deliverAgentReply(conversation, result.replyText, resolvedImageUrl);
+
+  // A newly confirmed complaint goes to a person. This turn's apology has already gone out;
+  // from the next message on, the AI only drafts until the merchant takes it back.
+  if (result.isComplaint && !conversation.isComplaint && !currentConversation.needsHuman) {
+    await requestHandoff(conversation.id, 'complaint');
+  }
 }
 
 // Pushes a finalized AI reply out to the customer's channel. Channels with no push API

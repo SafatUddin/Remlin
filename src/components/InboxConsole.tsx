@@ -19,11 +19,14 @@ import {
   MoreHorizontal,
   Archive,
   AlertOctagon
-  ,Mic2
+  ,Mic2,
+  Hand,
+  MessageSquareText
 } from 'lucide-react';
 import { Conversation, ChatMessage, Product } from '../types';
-import { sendConversationMessage, approveDraftMessage, createOrderFromConversation, updateConversationCart, updateConversationComplaint, updateConversationArchived, updateConversationSpam, listOrders, updateOrderStatus, ApiOrder } from '../lib/api';
+import { sendConversationMessage, approveDraftMessage, createOrderFromConversation, updateConversationCart, updateConversationComplaint, updateConversationArchived, updateConversationSpam, resolveConversationHandoff, listOrders, updateOrderStatus, ApiOrder } from '../lib/api';
 import DashboardHeader from './DashboardHeader';
+import ReplyTemplatePicker, { useReplyTemplates, fillTemplate } from './ReplyTemplatePicker';
 import { formatPrice, getCatalogCurrency, getOrderCurrency, getProductCurrency } from '../../shared/currency';
 import { isActiveOrderLabel } from '../../shared/orderStatus';
 
@@ -424,6 +427,55 @@ export default function InboxConsole({
     onUpdateConversationStatus(activeChat.id, newStatus);
   };
 
+  // Quick-reply templates: opened from the composer button ('button') or by typing "/" at
+  // the start of a message ('slash', where the typed text is the search).
+  const { templates } = useReplyTemplates();
+  const [templatePicker, setTemplatePicker] = useState<null | 'button' | 'slash'>(null);
+  const [templateQuery, setTemplateQuery] = useState('');
+  const composerInputRef = useRef<HTMLInputElement>(null);
+  const openTemplatePicker = (mode: 'button' | 'slash') => {
+    setTemplateQuery('');
+    setTemplatePicker(mode);
+  };
+  const closeTemplatePicker = () => {
+    if (templatePicker === 'slash') setInputText((t) => (t.startsWith('/') ? '' : t));
+    setTemplatePicker(null);
+    setTemplateQuery('');
+  };
+  const insertTemplate = (text: string) => {
+    setInputText(text);
+    setTemplatePicker(null);
+    setTemplateQuery('');
+    requestAnimationFrame(() => composerInputRef.current?.focus());
+  };
+
+  // Handoff: "Hand back to AI" turns autopilot back on (the server clears the flag with it);
+  // "Mark handled" clears the flag but keeps the chat in manual mode.
+  const [handoffBusy, setHandoffBusy] = useState(false);
+  const handleHandBackToAi = async (chatId: string) => {
+    setHandoffBusy(true);
+    try {
+      await onUpdateConversationStatus(chatId, 'AI Managed');
+    } catch (err) {
+      console.error('Failed to hand chat back to AI:', err);
+    } finally {
+      setHandoffBusy(false);
+    }
+  };
+  const handleMarkHandoffHandled = async (chatId: string) => {
+    setHandoffBusy(true);
+    onUpdateConversation(chatId, { needsHuman: false });
+    try {
+      const updated = await resolveConversationHandoff(chatId);
+      onUpdateConversation(chatId, updated);
+    } catch (err) {
+      console.error('Failed to resolve handoff:', err);
+      onUpdateConversation(chatId, { needsHuman: true });
+    } finally {
+      setHandoffBusy(false);
+    }
+  };
+
   const handleResolveComplaint = async (targetId?: string) => {
     const idToResolve = targetId || activeChat?.id;
     if (!idToResolve) return;
@@ -492,6 +544,7 @@ export default function InboxConsole({
 
     if (f === 'all conversations') return true;
     if (f === 'unread') return chat.unread;
+    if (f === 'needs you') return !!chat.needsHuman;
     if (f === 'complaints') return chat.isComplaint;
     if (f === 'facebook') return chat.platform === 'facebook';
     if (f === 'instagram') return chat.platform === 'instagram';
@@ -516,6 +569,7 @@ export default function InboxConsole({
 
       if (f === 'all conversations') return true;
       if (f === 'unread') return chat.unread;
+      if (f === 'needs you') return !!chat.needsHuman;
       if (f === 'complaints') return chat.isComplaint;
       if (f === 'facebook') return chat.platform === 'facebook';
       if (f === 'instagram') return chat.platform === 'instagram';
@@ -576,7 +630,7 @@ export default function InboxConsole({
   };
 
   const FILTERS = [
-    'All conversations', 'Unread', 'Unresolved', 'Resolved', 'Complaints', 
+    'All conversations', 'Needs you', 'Unread', 'Unresolved', 'Resolved', 'Complaints', 
     'Archived', 'Spam', 'Facebook', 'Instagram', 'WhatsApp', 'Websocket'
   ];
 
@@ -689,6 +743,12 @@ export default function InboxConsole({
                         }`}>
                           {chat.status === 'AI Managed' ? 'AI managed' : 'Manual'}
                         </span>
+                        {chat.needsHuman && (
+                          <span className="inline-flex items-center gap-1 font-sans text-[10.5px] px-2 py-0.5 rounded-full font-semibold bg-amber-500/15 text-amber-200 border border-amber-400/35">
+                            <Hand className="h-3 w-3" />
+                            Needs you
+                          </span>
+                        )}
                         {chat.isComplaint && (
                           <span className="inline-flex items-center gap-1 font-sans text-[10.5px] px-2 py-0.5 rounded-full font-semibold status-danger border border-red-400/30">
                             Complaint
@@ -838,6 +898,46 @@ export default function InboxConsole({
 
             {/* Message Thread Area */}
             <div ref={messagesContainerRef} onScroll={handleMessagesScroll} className="flex-grow min-h-0 overflow-y-auto p-3 sm:p-5 space-y-3 sm:space-y-4 no-scrollbar">
+              {activeChat?.needsHuman && (
+                <div className="bg-amber-500/[0.08] border border-amber-400/30 rounded-2xl p-3 sm:p-3.5 flex flex-col gap-2.5 text-left">
+                  <div className="flex items-start gap-2.5 sm:gap-3 min-w-0">
+                    <Hand className="h-5 w-5 text-amber-300 mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-sans text-xs font-bold uppercase tracking-wider text-amber-200">
+                        {activeChat.handoffReason === 'complaint' ? 'Complaint — handed to you' : 'Customer asked for a person'}
+                      </p>
+                      <p className="text-[12.5px] sm:text-[13px] text-white/75 leading-normal mt-0.5">
+                        The AI has stopped replying on its own here — it will only suggest drafts until you hand the chat back.
+                      </p>
+                      {activeChat.handoffSummary ? (
+                        <p className="text-[12.5px] text-white/85 leading-relaxed mt-2 whitespace-pre-line">{activeChat.handoffSummary}</p>
+                      ) : (
+                        <p className="text-[12px] text-white/45 mt-2 italic">Preparing a summary…</p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={handoffBusy}
+                      onClick={() => handleMarkHandoffHandled(activeChat.id)}
+                      className="btn-glass px-3 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+                      title="Clear the alert and keep replying yourself"
+                    >
+                      Mark handled
+                    </button>
+                    <button
+                      type="button"
+                      disabled={handoffBusy}
+                      onClick={() => handleHandBackToAi(activeChat.id)}
+                      className="btn-accent px-3 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+                      title="Turn AI copilot back on for this chat"
+                    >
+                      Hand back to AI
+                    </button>
+                  </div>
+                </div>
+              )}
               {activeChat?.isComplaint && (
                 <div className="status-danger rounded-2xl p-3 sm:p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 sm:gap-3 text-left">
                   <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0">
@@ -977,28 +1077,54 @@ export default function InboxConsole({
             </div>
 
             {/* Composer matching Picture 1 & 2 Apple Glass Design */}
-            <footer className="p-2.5 sm:p-4 border-t border-white/10 bg-black/30 backdrop-blur-xl space-y-2 sm:space-y-3 shrink-0">
-              <form 
+            <footer className="relative p-2.5 sm:p-4 border-t border-white/10 bg-black/30 backdrop-blur-xl space-y-2 sm:space-y-3 shrink-0">
+              {templatePicker && (
+                <ReplyTemplatePicker
+                  query={templateQuery}
+                  onQueryChange={(q) => {
+                    setTemplateQuery(q);
+                    if (templatePicker === 'slash') setInputText(`/${q}`);
+                  }}
+                  customerName={activeChat?.customerName}
+                  onInsert={insertTemplate}
+                  onClose={closeTemplatePicker}
+                />
+              )}
+              <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   handleSendMessage(inputText);
                 }}
                 className="flex gap-1.5 sm:gap-2 bg-gradient-to-b from-white/[0.09] to-white/[0.03] border border-white/20 rounded-full p-1 sm:p-1.5 pl-2.5 sm:pl-3.5 items-center shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_10px_30px_rgba(0,0,0,0.4)] backdrop-blur-md"
               >
-                <button 
-                  type="button" 
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/15 transition-all cursor-pointer shrink-0"
-                  onClick={() => setInputText("What other sizes are available?")}
-                  title="Attach"
+                <button
+                  type="button"
+                  className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer shrink-0 ${templatePicker ? 'text-white bg-white/15' : 'text-white/60 hover:text-white hover:bg-white/15'}`}
+                  onClick={() => (templatePicker ? closeTemplatePicker() : openTemplatePicker('button'))}
+                  title="Quick replies"
+                  aria-label="Quick replies"
+                  data-template-toggle
+                  aria-expanded={!!templatePicker}
                 >
-                  <Plus className="h-4.5 w-4.5" />
+                  <MessageSquareText className="h-4.5 w-4.5" />
                 </button>
-                
+
                 <input
+                  ref={composerInputRef}
                   type="text"
                   required
                   value={inputText}
-                  onChange={(e) => setInputText(e.target.value)}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setInputText(value);
+                    // "/" at the start of the message searches saved replies.
+                    if (value.startsWith('/')) {
+                      setTemplatePicker('slash');
+                      setTemplateQuery(value.slice(1));
+                    } else if (templatePicker === 'slash') {
+                      closeTemplatePicker();
+                    }
+                  }}
                   placeholder="Type a message or use '/' for templates…"
                   className="flex-grow min-w-0 bg-transparent text-[13.5px] text-white placeholder-white/40 focus:outline-none px-1.5 sm:px-2 font-sans"
                 />
@@ -1015,19 +1141,25 @@ export default function InboxConsole({
               {/* Action Chips + AI Copilot Control matching Picture 2 Apple Glass */}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 sm:gap-2.5 overflow-x-auto no-scrollbar flex-nowrap min-w-0">
-                  <button 
+                  {/* The merchant's own saved replies, one tap away (first three, alphabetical). */}
+                  {templates.slice(0, 3).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => insertTemplate(fillTemplate(t.body, activeChat?.customerName))}
+                      title={t.body}
+                      className="bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-white/90 hover:text-white font-medium text-[11px] sm:text-[11.5px] px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl flex items-center gap-1.5 cursor-pointer transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] backdrop-blur-md whitespace-nowrap shrink-0 max-w-[160px]"
+                    >
+                      <span className="truncate">{t.title}</span>
+                    </button>
+                  ))}
+                  <button
                     type="button"
-                    onClick={() => setInputText("Here is a customized quote for a bulk order of 5 units. We can offer a discounted rate of $1,199.00 per unit.")}
+                    onClick={() => openTemplatePicker('button')}
                     className="bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-white/90 hover:text-white font-medium text-[11px] sm:text-[11.5px] px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl flex items-center gap-1.5 cursor-pointer transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] backdrop-blur-md whitespace-nowrap shrink-0"
                   >
-                    <span className="text-white/60">✦</span> Suggest quote
-                  </button>
-                  <button 
-                    type="button"
-                    onClick={() => setInputText("The SM-99 Carbon L is one of our premium executive units featuring fully customized hardware.")}
-                    className="bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-white/90 hover:text-white font-medium text-[11px] sm:text-[11.5px] px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl flex items-center gap-1.5 cursor-pointer transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] backdrop-blur-md whitespace-nowrap shrink-0"
-                  >
-                    <span className="text-white/60">📄</span> Insert SKU
+                    <MessageSquareText className="h-3.5 w-3.5 text-white/60" />
+                    {templates.length > 0 ? 'All replies' : 'Save a quick reply'}
                   </button>
 
                   {activeChat?.platform === 'websocket' && (

@@ -92,6 +92,12 @@ model Store {
   shareBusinessInfo Boolean @default(true)
   // Exactly one catalog source may be active at a time. CUSTOM means manual entry.
   catalogSource String  @default("CUSTOM")
+  // Cart follow-ups (server/cartFollowUps.ts): opt-in nudge to customers who left items in
+  // their cart. Delay = hours of customer silence before the nudge; message overrides the default.
+  cartFollowUpEnabled    Boolean @default(false)
+  cartFollowUpDelayHours Int     @default(6)
+  cartFollowUpMessage    String?
+  replyTemplates ReplyTemplate[]
   products      Product[]
   channels      Channel[]
   conversations Conversation[]
@@ -223,11 +229,32 @@ model Conversation {
   // Added directly against the shared DB from another machine — Archive/Spam Inbox filters.
   isArchived     Boolean            @default(false)
   isSpam         Boolean            @default(false)
+  // Human handoff (server/handoff.ts): a person needs to take over. While set, the chat is in
+  // manual mode (the AI only drafts) and the Inbox shows the reason + a short summary.
+  needsHuman     Boolean            @default(false)
+  handoffReason  String?
+  handoffSummary String?
+  handoffAt      DateTime?
+  // When the last cart follow-up was sent — at most one per period of customer silence.
+  cartFollowUpSentAt DateTime?
   messages       Message[]
   lastMessageAt  DateTime           @default(now())
   createdAt      DateTime           @default(now())
 
   @@unique([storeId, channelType, externalUserId])
+  @@index([storeId])
+}
+
+// Saved replies a merchant can insert into the Inbox composer.
+model ReplyTemplate {
+  id        String   @id @default(cuid())
+  store     Store    @relation(fields: [storeId], references: [id])
+  storeId   String
+  title     String
+  body      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
   @@index([storeId])
 }
 
@@ -250,6 +277,10 @@ model Message {
   externalId     String?      @unique
   meta           Json?
   createdAt      DateTime     @default(now())
+
+  // Every inbox load and AI reply looks messages up by conversation; without this each
+  // lookup scans the whole Message table.
+  @@index([conversationId])
 }
 
 model Order {

@@ -2,6 +2,7 @@ import express from 'express';
 import { businessContact } from '../businessProfile';
 import { prisma } from '../db';
 import { requireAuth, AuthedRequest } from '../auth';
+import { isAdminEmail } from '../adminAccount';
 
 export function createAdminRouter(): express.Router {
   const router = express.Router();
@@ -41,9 +42,6 @@ export function createAdminRouter(): express.Router {
           break;
       }
 
-      // Admin email to exclude from analytics
-      const ADMIN_EMAIL = 'remlin75@gmail.com';
-
       // Get all merchants with their stores
       const allMerchants = await prisma.merchant.findMany({
         include: {
@@ -57,7 +55,7 @@ export function createAdminRouter(): express.Router {
       console.log('[Admin Analytics] Found total merchants:', allMerchants.length);
 
       // Filter out admin and merchants without stores
-      const merchants = allMerchants.filter(m => m.email !== ADMIN_EMAIL && m.store);
+      const merchants = allMerchants.filter(m => !isAdminEmail(m.email) && m.store);
 
       console.log('[Admin Analytics] Non-admin merchants with stores:', merchants.length);
 

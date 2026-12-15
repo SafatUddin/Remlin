@@ -79,7 +79,14 @@ export function createConversationsRouter(): express.Router {
   router.get('/api/notifications', requireAuth, requireProfileComplete, async (req: AuthedRequest, res) => {
     try {
       const storeId = req.auth!.storeId;
-      const [conversations, lowStockProducts, recentOrders] = await Promise.all([
+      const [handoffs, conversations, lowStockProducts, recentOrders] = await Promise.all([
+        // Every chat waiting for a person, not just the 20 most recent — these must not be missed.
+        prisma.conversation.findMany({
+          where: { storeId, needsHuman: true, isSpam: false },
+          select: { id: true, customerName: true, channelType: true, handoffReason: true, handoffAt: true },
+          orderBy: { handoffAt: 'desc' },
+          take: 20,
+        }),
         prisma.conversation.findMany({
           where: { storeId },
           select: {
@@ -118,8 +125,26 @@ export function createConversationsRouter(): express.Router {
 
       const notifications: any[] = [];
 
+      const handoffIds = new Set<string>();
+      for (const h of handoffs) {
+        handoffIds.add(h.id);
+        notifications.push({
+          // handoffAt in the id: a second handoff on the same chat alerts again even if the
+          // first notification was marked read.
+          id: `handoff-${h.id}-${h.handoffAt ? h.handoffAt.getTime() : 0}`,
+          type: 'message',
+          title: h.handoffReason === 'complaint' ? 'Complaint — Needs You' : 'Customer Wants a Person',
+          body: `${h.customerName || 'A customer'} is waiting for a reply from your team`,
+          time: h.handoffAt,
+          platform: CHANNEL_TO_PLATFORM[h.channelType] || 'websocket',
+          conversationId: h.id,
+          customerName: h.customerName,
+        });
+      }
+
       for (const c of conversations) {
         const last = c.messages[0];
+        if (handoffIds.has(c.id)) continue; // already listed above as a handoff
         if (last && last.sender === 'CUSTOMER') {
           notifications.push({
             id: `msg-${c.id}`,
@@ -174,13 +199,66 @@ export function createConversationsRouter(): express.Router {
     }
   });
 
-  // List this store's conversations across all channels
+  // Cheap change-detection for Inbox polling: one short hash per conversation covering the
+  // conversation row, every message, and its orders. The client compares these with what it
+  // already has and only re-downloads the conversations whose hash changed, instead of
+  // pulling every message and order of every conversation every few seconds.
+  // Ordered exactly like GET /api/conversations so the client can rebuild the list order.
+  router.get('/api/conversations/fingerprints', requireAuth, requireProfileComplete, async (req: AuthedRequest, res) => {
+    try {
+      const storeId = req.auth!.storeId;
+      const rows = await prisma.$queryRaw<{ id: string; h: string }[]>`
+        WITH conv AS (
+          SELECT c.id, c."lastMessageAt", md5(c::text) AS ch
+          FROM "Conversation" c
+          WHERE c."storeId" = ${storeId}
+        ),
+        msg AS (
+          SELECT m."conversationId" AS id,
+                 md5(string_agg(
+                   m.id || ':' || m.pending::text || ':' || md5(m.text) || ':' ||
+                   coalesce(m."imageUrl", '') || ':' || coalesce(m."audioUrl", '') || ':' ||
+                   coalesce(md5(m.transcript), '') || ':' || coalesce(m."mediaType", ''),
+                   ',' ORDER BY m."createdAt", m.id
+                 )) AS mh
+          FROM "Message" m
+          JOIN conv ON conv.id = m."conversationId"
+          GROUP BY m."conversationId"
+        ),
+        ord AS (
+          SELECT o."conversationId" AS id, md5(string_agg(o::text, ',' ORDER BY o.id)) AS oh
+          FROM "Order" o
+          WHERE o."storeId" = ${storeId} AND o."conversationId" IS NOT NULL
+          GROUP BY o."conversationId"
+        )
+        SELECT conv.id, md5(conv.ch || coalesce(msg.mh, '') || coalesce(ord.oh, '')) AS h
+        FROM conv
+        LEFT JOIN msg ON msg.id = conv.id
+        LEFT JOIN ord ON ord.id = conv.id
+        ORDER BY conv."lastMessageAt" DESC, conv.id
+      `;
+      res.json(rows.map((r) => [r.id, r.h]));
+    } catch (err: any) {
+      console.error('Conversation fingerprints error:', err?.message);
+      res.status(500).json({ error: 'Failed to load conversations' });
+    }
+  });
+
+  // List this store's conversations across all channels.
+  // Optional ?ids=a,b,c returns just those (used by Inbox polling to fetch only what changed).
   router.get('/api/conversations', requireAuth, requireProfileComplete, async (req: AuthedRequest, res) => {
     try {
       const storeId = req.auth!.storeId;
+      let ids: string[] | undefined;
+      if (typeof req.query.ids === 'string') {
+        ids = [...new Set(req.query.ids.split(',').map((s) => s.trim()).filter(Boolean))];
+        if (ids.length === 0 || ids.length > 100 || ids.some((id) => id.length > 64)) {
+          return res.status(400).json({ error: 'Invalid ids' });
+        }
+      }
       const [conversations, orders] = await Promise.all([
         prisma.conversation.findMany({
-          where: { storeId },
+          where: { storeId, ...(ids ? { id: { in: ids } } : {}) },
           include: {
             // Keep the inbox readable while the additive voice-message migration is
             // waiting for deployment on a shared database.
@@ -192,7 +270,7 @@ export function createConversationsRouter(): express.Router {
           orderBy: { lastMessageAt: 'desc' },
         }),
         prisma.order.findMany({
-          where: { storeId },
+          where: { storeId, ...(ids ? { conversationId: { in: ids } } : {}) },
           orderBy: { createdAt: 'desc' },
         }),
       ]);
@@ -300,14 +378,32 @@ export function createConversationsRouter(): express.Router {
         return res.status(404).json({ error: 'Conversation not found' });
       }
 
-      const { status, cart, isComplaint, isArchived, isSpam } = req.body;
+      const { status, cart, isComplaint, isArchived, isSpam, needsHuman } = req.body;
       const dataToUpdate: {
         status?: 'AI_MANAGED' | 'ACTIVE' | 'CLOSED';
         cart?: { sku: string; quantity: number }[];
         isComplaint?: boolean;
         isArchived?: boolean;
         isSpam?: boolean;
+        needsHuman?: boolean;
+        handoffReason?: null;
+        handoffSummary?: null;
+        handoffAt?: null;
       } = {};
+
+      // Handoff can only be resolved from here (it is raised by the AI pipeline). Handing
+      // the chat back to the AI (status → AI Managed) resolves it too, so the "needs human"
+      // badge can't outlive the merchant's decision.
+      if (needsHuman !== undefined && needsHuman !== false) {
+        return res.status(400).json({ error: 'Invalid request.' });
+      }
+      const clearsHandoff = needsHuman === false || FRONTEND_TO_STATUS[status] === 'AI_MANAGED';
+      if (clearsHandoff && conversation.needsHuman) {
+        dataToUpdate.needsHuman = false;
+        dataToUpdate.handoffReason = null;
+        dataToUpdate.handoffSummary = null;
+        dataToUpdate.handoffAt = null;
+      }
 
       if (status) {
         const mappedStatus = FRONTEND_TO_STATUS[status] as 'AI_MANAGED' | 'ACTIVE' | 'CLOSED' | undefined;
@@ -348,6 +444,14 @@ export function createConversationsRouter(): express.Router {
       }
 
       if (Object.keys(dataToUpdate).length === 0) {
+        if (needsHuman === false) {
+          // Already resolved (e.g. resolved from another tab) — a no-op, not an error.
+          const current = await prisma.conversation.findUnique({
+            where: { id: conversation.id },
+            include: { messages: { select: inboxMessageSelect, orderBy: { createdAt: 'asc' } } },
+          });
+          return res.json(toPublicConversation(current));
+        }
         return res.status(400).json({ error: 'Invalid request.' });
       }
 

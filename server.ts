@@ -1,6 +1,8 @@
 import express from 'express';
 import path from 'path';
 import zlib from 'zlib';
+import fs from 'fs';
+import { promisify } from 'util';
 import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
 import bcrypt from 'bcryptjs';
@@ -135,6 +137,8 @@ import { createLocalChannelsRouter } from './server/routes/localChannels';
 import { startChannelAdapters } from './server/channels';
 import { createAdminRouter } from './server/routes/admin';
 import { createKnowledgeRouter } from './server/routes/knowledge';
+import { createReplyTemplatesRouter } from './server/routes/replyTemplates';
+import { createCartFollowUpsRouter, startCartFollowUpScheduler } from './server/cartFollowUps';
 import {
   getPageAccessTokenForStore,
   getWhatsAppCredentialsForStore,
@@ -147,6 +151,18 @@ import {
 dotenv.config();
 
 const isProduction = process.env.NODE_ENV === 'production';
+const STATIC_CONTENT_TYPES: Record<string, string> = {
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
+};
+const brotliCompress = promisify(zlib.brotliCompress);
+const gzipCompress = promisify(zlib.gzip);
 
 async function startServer() {
   const app = express();
@@ -229,6 +245,8 @@ async function startServer() {
   app.use(createCourierRouter());
   app.use(createAdminRouter());
   app.use(createKnowledgeRouter());
+  app.use(createReplyTemplatesRouter());
+  app.use(createCartFollowUpsRouter());
 
   // Health check
   app.get('/api/health', (req, res) => {
@@ -256,6 +274,50 @@ async function startServer() {
         return res.status(404).end();
       }
       next();
+    });
+    // express.static sends bundles uncompressed. Compress each text asset once (brotli/gzip),
+    // keep it in memory, and serve that — cuts the JS/CSS a cold load downloads by ~70%.
+    const COMPRESSIBLE = /\.(js|css|html|svg|json|txt|xml|webmanifest)$/i;
+    const compressedStatic = new Map<string, { body: Buffer; etag: string }>();
+    app.use(async (req, res, next) => {
+      try {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+        const accepts = String(req.headers['accept-encoding'] || '');
+        const enc = /\bbr\b/.test(accepts) ? 'br' : /\bgzip\b/.test(accepts) ? 'gzip' : null;
+        if (!enc) return next();
+
+        let reqPath = decodeURIComponent(req.path);
+        if (reqPath.endsWith('/')) reqPath += 'index.html';
+        if (!COMPRESSIBLE.test(reqPath)) return next();
+        const file = path.resolve(distPath, '.' + reqPath);
+        if (!file.startsWith(distPath + path.sep)) return next(); // path traversal guard
+
+        const stat = await fs.promises.stat(file).catch(() => null);
+        if (!stat || !stat.isFile()) return next();
+
+        const key = `${enc}:${file}:${stat.mtimeMs}:${stat.size}`;
+        let entry = compressedStatic.get(key);
+        if (!entry) {
+          const raw = await fs.promises.readFile(file);
+          const body = await (enc === 'br'
+            ? brotliCompress(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } })
+            : gzipCompress(raw, { level: 9 }));
+          entry = { body, etag: `W/"${enc}-${stat.size}-${Math.floor(stat.mtimeMs)}"` };
+          compressedStatic.set(key, entry);
+        }
+
+        const isHashedAsset = reqPath.startsWith('/assets/');
+        res.setHeader('Content-Type', STATIC_CONTENT_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream');
+        res.setHeader('Content-Encoding', enc);
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('ETag', entry.etag);
+        res.setHeader('Cache-Control', isHashedAsset ? 'public, max-age=31536000, immutable' : 'no-cache');
+        if (req.headers['if-none-match'] === entry.etag) return res.status(304).end();
+        res.setHeader('Content-Length', String(entry.body.length));
+        return res.end(req.method === 'HEAD' ? undefined : entry.body);
+      } catch {
+        return next(); // any failure falls through to the plain static handler
+      }
     });
     // Hashed Vite bundles under /assets can be cached immutably for 1 year
     app.use('/assets', express.static(path.join(distPath, 'assets'), { maxAge: '1y', immutable: true }));
@@ -301,6 +363,7 @@ async function startServer() {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
     void ensureStorageBuckets().catch((err) => console.error('[storage] bucket check failed:', err?.message));
     void startChannelAdapters().catch((err) => console.error('Channel adapters failed to start:', err?.message));
+    startCartFollowUpScheduler();
   });
 }
 

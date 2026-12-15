@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Tab, Product, Integration, AIPersona, Conversation, ChatMessage } from './types';
 import {
@@ -24,6 +24,8 @@ import {
   uploadOpeningImage,
   deleteOpeningImage,
   listConversations,
+  listConversationFingerprints,
+  listConversationsByIds,
   updateConversationStatus,
   deleteConversation,
   listChannels,
@@ -33,36 +35,100 @@ import {
   getCourier,
   fetchAnalytics,
   exchangeGoogleCode,
+  clearDashboardCache,
+  readSessionSnapshot,
+  saveSessionSnapshot,
+  clearSessionSnapshot,
+  ApiPersona,
+  ApiError,
   AuthResponse,
   OnboardingResponse,
   PublicMerchant,
   PublicStore,
 } from './lib/api';
 
-// Component Imports
-import LandingPage from './components/LandingPage';
-import LoginPage from './components/LoginPage';
-import SignupPage from './components/SignupPage';
-import OnboardingPage from './components/OnboardingPage';
+// Shell components stay in the main bundle (they render on every authenticated page).
 import Sidebar from './components/Sidebar';
 import DashboardHeader from './components/DashboardHeader';
-import InboxConsole from './components/InboxConsole';
-import ProductCatalog from './components/ProductCatalog';
-import AgentPersona from './components/AgentPersona';
 import { useResizableWidth } from './lib/useResizableWidth';
-import AnalyticsDashboard from './components/AnalyticsDashboard';
-import IntegrationsHub from './components/IntegrationsHub';
-import OrdersPage from './components/OrdersPage';
-import NotificationsPage from './components/NotificationsPage';
-import SettingsPage from './components/SettingsPage';
-import AdminDashboard from './components/AdminDashboard';
-import AdminSettings from './components/AdminSettings';
+
+// Pages are split into their own chunks so the first paint only downloads what the
+// current screen needs — e.g. the 400 kB charts bundle no longer ships with the landing
+// page or the login form, and a dashboard refresh doesn't pull in the marketing page.
+const LandingPage = lazy(() => import('./components/LandingPage'));
+const LoginPage = lazy(() => import('./components/LoginPage'));
+const SignupPage = lazy(() => import('./components/SignupPage'));
+const OnboardingPage = lazy(() => import('./components/OnboardingPage'));
+const InboxConsole = lazy(() => import('./components/InboxConsole'));
+const ProductCatalog = lazy(() => import('./components/ProductCatalog'));
+const AgentPersona = lazy(() => import('./components/AgentPersona'));
+const AnalyticsDashboard = lazy(() => import('./components/AnalyticsDashboard'));
+const IntegrationsHub = lazy(() => import('./components/IntegrationsHub'));
+const OrdersPage = lazy(() => import('./components/OrdersPage'));
+const NotificationsPage = lazy(() => import('./components/NotificationsPage'));
+const SettingsPage = lazy(() => import('./components/SettingsPage'));
+const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
+const AdminSettings = lazy(() => import('./components/AdminSettings'));
+
+// Warm the browser cache with the dashboard chunks once the app is idle, so switching
+// tabs is instant instead of waiting on a network fetch for that page's code.
+const prefetchDashboardChunks = () => {
+  void import('./components/InboxConsole');
+  void import('./components/ProductCatalog');
+  void import('./components/OrdersPage');
+  void import('./components/NotificationsPage');
+  void import('./components/SettingsPage');
+  void import('./components/AgentPersona');
+  void import('./components/IntegrationsHub');
+  void import('./components/AnalyticsDashboard');
+};
+
+const PageSpinner = () => (
+  <div className="w-full flex-grow flex items-center justify-center py-24">
+    <div className="w-6 h-6 rounded-full border-2 border-white/20 border-t-white animate-spin" />
+  </div>
+);
+
+const toAIPersona = (p: ApiPersona): AIPersona => ({
+  tone: p.tone,
+  style: p.style as AIPersona['style'],
+  customInstructions: p.customInstructions,
+  autoFinalizeOrdersAlways: p.autoFinalizeOrdersAlways,
+  openingText: p.openingText,
+  openingImageUrl: p.openingImageUrl,
+  shareBusinessInfo: p.shareBusinessInfo,
+});
 
 // The landing page lives at the site root ("/"); every other page uses a "#tab" hash.
 const tabUrl = (tab: Tab) => (tab === 'landing' ? window.location.pathname + window.location.search : `#${tab}`);
 
 // Dashboard pages a logged-in merchant is returned to after a browser refresh.
 const RESTORABLE_TABS: Tab[] = ['onboarding', 'inbox', 'catalog', 'persona', 'orders', 'notifications', 'analytics', 'integrations', 'settings', 'support'];
+
+/**
+ * Which page a signed-in merchant should land on after a refresh — the single source of
+ * truth for both the instant (snapshot) path and the server-confirmed (/api/me) path.
+ */
+function resolveLandingTab(session: { isAdmin: boolean; profileComplete: boolean }, hash: string): Tab {
+  if (session.isAdmin) return 'admin';
+  if (!session.profileComplete) return 'onboarding';
+  const rawHashTab = hash.slice(1).split('?')[0];
+  const hashTab = (rawHashTab === 'overview' ? 'onboarding' : rawHashTab) as Tab;
+  return RESTORABLE_TABS.includes(hashTab) ? hashTab : 'onboarding';
+}
+
+/**
+ * Decide, once at load and without side effects (StrictMode runs initializers twice),
+ * whether the dashboard can be painted straight from this tab's last-known session.
+ * The OAuth return flows need their URL params processed by the normal path, so they
+ * opt out and keep the spinner-then-/api/me behaviour.
+ */
+function readBootSnapshot() {
+  const hash = window.location.hash;
+  if (hash.includes('googleCode') || hash.includes('googleError')) return null;
+  if (hash.startsWith('#integrations?') && sessionStorage.getItem('remlin_setup_return')) return null;
+  return readSessionSnapshot();
+}
 
 // ─────────────────────────────────────────────────────────────────────────
 // App is the single root component: it owns navigation, the auth session,
@@ -74,8 +140,14 @@ const RESTORABLE_TABS: Tab[] = ['onboarding', 'inbox', 'catalog', 'persona', 'or
 // it reads that way even though it hasn't been physically split yet.
 // ─────────────────────────────────────────────────────────────────────────
 export default function App() {
+  // Last-known session for this tab (null on a first visit / after sign-out). Lets a
+  // refresh render the dashboard immediately while /api/me re-validates in the background.
+  const [boot] = useState(readBootSnapshot);
+
   // ── Navigation state ──────────────────────────────────────────────────
-  const [activeTab, setActiveTab] = useState<Tab>('landing');
+  const [activeTab, setActiveTab] = useState<Tab>(
+    boot ? resolveLandingTab(boot, window.location.hash) : 'landing',
+  );
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const sidebarResize = useResizableWidth('remlin.sidebar.width', 290, 230, 420, 1);
@@ -90,8 +162,8 @@ export default function App() {
   // in-app navigation instead of leaving the whole app.
   // Safe navigation: if authenticated but profile is incomplete, only allow onboarding-related tabs.
   // We reference `profileComplete` via a ref so the function doesn't need to re-bind on every state change.
-  const profileCompleteRef = useRef(false);
-  const isAuthenticatedRef = useRef(false);
+  const profileCompleteRef = useRef(boot?.profileComplete ?? false);
+  const isAuthenticatedRef = useRef(!!boot);
   // The URL hash at page load (e.g. "#catalog"), captured before it gets rewritten, so a
   // browser refresh can put the merchant back on the page they were on.
   const initialHashRef = useRef(window.location.hash);
@@ -116,7 +188,12 @@ export default function App() {
     const incomingHash = window.location.hash;
     const hasGoogleParams = incomingHash.includes('googleCode') || incomingHash.includes('googleError');
     if (!hasGoogleParams) {
-      window.history.replaceState({ tab: activeTab }, '', tabUrl(activeTab));
+      // When restoring from the snapshot keep any "?query" (e.g. "#integrations?shopifyConnected=1")
+      // intact — the target page reads it when it mounts.
+      const keepUrl =
+        boot && boot.profileComplete && !boot.isAdmin &&
+        incomingHash.includes('?') && incomingHash.slice(1).split('?')[0] === activeTab;
+      window.history.replaceState({ tab: activeTab }, '', keepUrl ? incomingHash : tabUrl(activeTab));
     }
     const handlePopState = (e: PopStateEvent) => {
       const requested = (e.state?.tab as Tab) || 'landing';
@@ -133,13 +210,35 @@ export default function App() {
 
   // ── Auth session state ────────────────────────────────────────────────
   // Real auth state — merchant is null when logged out
-  const [merchant, setMerchant] = useState<PublicMerchant | null>(null);
-  const [store, setStore] = useState<PublicStore | null>(null);
-  const [profileComplete, setProfileComplete] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [merchant, setMerchant] = useState<PublicMerchant | null>(boot?.merchant ?? null);
+  const [store, setStore] = useState<PublicStore | null>(boot?.store ?? null);
+  const [profileComplete, setProfileComplete] = useState(boot?.profileComplete ?? false);
+  const [isAdmin, setIsAdmin] = useState(boot?.isAdmin ?? false);
+  // With a snapshot there is nothing to wait for — we paint now and verify in the background.
+  const [isCheckingAuth, setIsCheckingAuth] = useState(!boot);
   const [authFlashError, setAuthFlashError] = useState('');
   const isAuthenticated = !!merchant;
+
+  // Drop every trace of the signed-in session and show the sign-in form (used when the
+  // server tells us the cookie is no longer valid: expired, revoked, or signed out elsewhere).
+  const expireSession = (message = 'Your session expired. Please sign in again.') => {
+    if (!isAuthenticatedRef.current) return;
+    isAuthenticatedRef.current = false;
+    profileCompleteRef.current = false;
+    clearSessionSnapshot();
+    clearDashboardCache();
+    fingerprintsRef.current = new Map();
+    setMerchant(null);
+    setStore(null);
+    setProfileComplete(false);
+    setIsAdmin(false);
+    setConversations([]);
+    setProducts([]);
+    setAuthFlashError(message);
+    setActiveTab('login');
+    window.history.replaceState({ tab: 'login' }, '', '#login');
+    setIsSidebarOpen(false);
+  };
 
   // DashboardHeader reads this shape straight out of localStorage; keep it in sync
   // with whatever the backend says is the current merchant.
@@ -165,6 +264,24 @@ export default function App() {
         setProfileComplete(res.profileComplete);
         setIsAdmin(res.isAdmin ?? false);
         syncProfileToLocalStorage(res.merchant);
+        // A different account than the snapshot's must not inherit its cached catalog/persona.
+        if (boot && boot.merchant.id !== res.merchant.id) clearSessionSnapshot();
+        saveSessionSnapshot({
+          merchant: res.merchant,
+          store: res.store,
+          profileComplete: res.profileComplete,
+          isAdmin: res.isAdmin ?? false,
+        });
+
+        if (boot) {
+          // Already painted from the snapshot. Only move the merchant if the server
+          // disagrees about where they belong (e.g. profile was completed/reset elsewhere).
+          if (boot.isAdmin !== (res.isAdmin ?? false) || boot.profileComplete !== res.profileComplete) {
+            navigateTo(resolveLandingTab({ isAdmin: res.isAdmin ?? false, profileComplete: res.profileComplete }, initialHashRef.current), true);
+          }
+          return;
+        }
+
         // Admin goes to admin dashboard; others return to the page they refreshed on,
         // falling back to inbox (or onboarding if the profile is incomplete).
         const returnHash = initialHashRef.current;
@@ -174,22 +291,20 @@ export default function App() {
           sessionStorage.removeItem('remlin_setup_return');
           navigateTo('onboarding', true);
           window.history.replaceState({ tab: 'onboarding' }, '', `#onboarding${returnHash.slice(returnHash.indexOf('?'))}`);
-        } else if (!res.profileComplete) {
-          navigateTo('onboarding', true);
         } else {
-          const initialHash = initialHashRef.current;
-          const rawHashTab = initialHash.slice(1).split('?')[0];
-          const hashTab = (rawHashTab === 'overview' ? 'onboarding' : rawHashTab) as Tab;
-          const restoreTab = RESTORABLE_TABS.includes(hashTab) ? hashTab : null;
-          navigateTo(restoreTab ?? 'onboarding', true);
+          const target = resolveLandingTab({ isAdmin: false, profileComplete: res.profileComplete }, returnHash);
+          navigateTo(target, true);
           // Keep any query (e.g. "#integrations?shopifyConnected=1") for the page to read
-          if (restoreTab && initialHash.includes('?')) {
-            window.history.replaceState({ tab: restoreTab }, '', initialHash);
+          if (res.profileComplete && returnHash.includes('?') && returnHash.slice(1).split('?')[0] === target) {
+            window.history.replaceState({ tab: target }, '', returnHash);
           }
         }
       })
-      .catch(() => {
-        // Not authenticated — expected on first visit or after logout.
+      .catch((err: ApiError) => {
+        if (!boot) return; // Not authenticated — expected on first visit or after logout.
+        // We optimistically showed the dashboard; only a definite "not signed in" answer
+        // should undo that. Network blips / 5xx keep the cached view usable.
+        if (err?.status === 401) expireSession();
       })
       .finally(() => setIsCheckingAuth(false));
   }, []);
@@ -250,7 +365,10 @@ export default function App() {
     window.addEventListener('shopmate_logout', handleLogoutEvent);
     window.addEventListener('shopmate_toggle_sidebar', handleToggleSidebarEvent);
     window.addEventListener('shopmate_profile_incomplete', handleProfileIncomplete);
+    const handleSessionExpired = () => expireSession();
+    window.addEventListener('shopmate_session_expired', handleSessionExpired);
     return () => {
+      window.removeEventListener('shopmate_session_expired', handleSessionExpired);
       window.removeEventListener('shopmate_navigate', handleNavigateEvent);
       window.removeEventListener('shopmate_logout', handleLogoutEvent);
       window.removeEventListener('shopmate_toggle_sidebar', handleToggleSidebarEvent);
@@ -305,6 +423,14 @@ export default function App() {
     setIsAdmin(auth.isAdmin ?? false);
     setAuthFlashError('');
     syncProfileToLocalStorage(auth.merchant);
+    // Fresh identity: never carry over a previous account's cached catalog/persona.
+    clearSessionSnapshot();
+    saveSessionSnapshot({
+      merchant: auth.merchant,
+      store: auth.store,
+      profileComplete: auth.profileComplete ?? false,
+      isAdmin: auth.isAdmin ?? false,
+    });
     // Admin goes to admin dashboard, others go to inbox or onboarding
     if (auth.isAdmin) {
       navigateTo('admin');
@@ -367,11 +493,50 @@ export default function App() {
   // to this one component — see "Product mutations" / "Persona save" /
   // "Conversations updating" / "Integration mutations" comments further down
   // for where each domain's handlers live.
-  const [products, setProducts] = useState<Product[]>([]);
+  const [products, setProducts] = useState<Product[]>((boot?.products as Product[] | undefined) ?? []);
   const [integrations, setIntegrations] = useState<Integration[]>(INITIAL_INTEGRATIONS);
-  const [persona, setPersona] = useState<AIPersona>(DEFAULT_AI_PERSONA);
+  const [persona, setPersona] = useState<AIPersona>(boot?.persona ? toAIPersona(boot.persona) : DEFAULT_AI_PERSONA);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   conversationsRef.current = conversations;
+  // Server hash of each conversation copy we hold (id -> hash). Polling first asks the server
+  // for these hashes (a few bytes per conversation), then downloads only the conversations
+  // whose hash differs. Nothing changed = no download and no Inbox re-render.
+  // A missing entry means "refetch this one next time".
+  const fingerprintsRef = useRef<Map<string, string>>(new Map());
+  const markConversationDirty = (id: string) => fingerprintsRef.current.delete(id);
+  const syncConversations = async (full = false) => {
+    // Hashes first, data second: if something changes in between, we hold an older hash
+    // with newer data, so the next poll simply refetches it — never the other way round.
+    const fps = await listConversationFingerprints();
+    const known = fingerprintsRef.current;
+    const current = conversationsRef.current;
+    const changed = fps.filter(([id, h]) => known.get(id) !== h).map(([id]) => id);
+    const sameList =
+      fps.length === current.length && fps.every(([id], i) => current[i]?.id === id);
+    if (!full && changed.length === 0 && sameList) return;
+
+    let fresh: Conversation[] = [];
+    if (full || changed.length > 60) fresh = await listConversations();
+    else if (changed.length > 0) fresh = await listConversationsByIds(changed);
+
+    const freshIds = new Set(fresh.map((c) => c.id));
+    const byId = new Map(current.map((c) => [c.id, c] as const));
+    for (const c of fresh) byId.set(c.id, c);
+    const nextKnown = new Map<string, string>();
+    const next: Conversation[] = [];
+    for (const [id, h] of fps) {
+      const conv = byId.get(id);
+      if (!conv) continue; // deleted between the two calls — gone next poll anyway
+      next.push(conv);
+      if (freshIds.has(id) || known.get(id) === h) nextKnown.set(id, h);
+    }
+    fingerprintsRef.current = nextKnown;
+    setConversations(next);
+  };
+  // Snapshot is only written after the live data has loaded, so a not-yet-loaded (empty /
+  // default) state can never overwrite a good snapshot.
+  const [productsLoaded, setProductsLoaded] = useState(false);
+  const [personaLoaded, setPersonaLoaded] = useState(false);
   // Which channel types actually have a connected Channel row right now — the Inbox
   // only shows chat for channels a merchant has genuinely connected, not just any
   // conversation that happens to exist in the DB (e.g. a channel disconnected after
@@ -390,61 +555,115 @@ export default function App() {
     const res = await listProducts();
     setProducts(res.products);
     setIsWebsiteConnected(!!res.isWebsiteConnected);
+    setProductsLoaded(true);
   };
 
   // Load real catalog + persona + conversations from the backend once we know who's logged in.
   // Skip all dashboard fetches until onboarding is complete — they would all 403 anyway.
+  // With a session snapshot this fires on the very first render, in parallel with /api/me,
+  // instead of queueing behind it.
   useEffect(() => {
     if (!merchant || !profileComplete) return;
     reloadProducts().catch((err) => console.error('Failed to load products:', err));
     getPersona()
-      .then((p) => setPersona({ 
-        tone: p.tone, 
-        style: p.style as AIPersona['style'], 
-        customInstructions: p.customInstructions, 
-        autoFinalizeOrdersAlways: p.autoFinalizeOrdersAlways, 
-        openingText: p.openingText, 
-        openingImageUrl: p.openingImageUrl,
-        shareBusinessInfo: p.shareBusinessInfo
-      }))
+      .then((p) => {
+        setPersona(toAIPersona(p));
+        setPersonaLoaded(true);
+      })
       .catch((err) => console.error('Failed to load persona:', err));
-    listConversations().then(setConversations).catch((err) => console.error('Failed to load conversations:', err));
+    syncConversations(true).catch((err) => console.error("Failed to load conversations:", err));
     listOrders().catch((err) => console.error('Failed to preload orders:', err));
     listNotifications().catch((err) => console.error('Failed to preload notifications:', err));
     getCourier().catch(() => {});
     getCatalogSource().catch(() => {});
     fetchAnalytics(30).catch(() => {});
     refreshChannels();
-  }, [merchant, profileComplete]);
+  }, [merchant?.id, profileComplete]);
 
-  // Visibility-aware background polling: fast 6s polling for live Inbox conversations,
-  // slower 30s polling for orders & channels so we never saturate Postgres or lag clicks.
+  // Keep the snapshot's catalog/persona in step with the live state (debounced) so the next
+  // refresh paints current data, not whatever was there when the tab was first opened.
   useEffect(() => {
-    if (!merchant || !profileComplete) return;
-    const pollFast = () => {
-      if (document.hidden) return;
-      listConversations().then(setConversations).catch((err) => console.error('Failed to refresh conversations:', err));
+    if (!merchant || !profileComplete || isAdmin || !productsLoaded || !personaLoaded) return;
+    const timer = setTimeout(() => {
+      saveSessionSnapshot({
+        products: products as any,
+        isWebsiteConnected,
+        persona: persona as ApiPersona,
+      });
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [products, persona, isWebsiteConnected, productsLoaded, personaLoaded, merchant?.id, profileComplete, isAdmin]);
+
+  // Once the first screen is up, quietly fetch the other pages' code in idle time.
+  useEffect(() => {
+    if (!merchant || !profileComplete || isAdmin) return;
+    const idle = (window as any).requestIdleCallback as undefined | ((cb: () => void, opts?: { timeout: number }) => number);
+    if (idle) {
+      const id = idle(prefetchDashboardChunks, { timeout: 4000 });
+      return () => (window as any).cancelIdleCallback?.(id);
+    }
+    const id = window.setTimeout(prefetchDashboardChunks, 1500);
+    return () => window.clearTimeout(id);
+  }, [merchant?.id, profileComplete, isAdmin]);
+
+  // Live updates. Polling is visibility-aware and adaptive: while the merchant is looking at
+  // the Inbox, conversations refresh every 4s; on any other page they only feed the sidebar
+  // counts, so every 15s is plenty. Each poll waits for the previous one (no pile-up when the
+  // server is slow), and switching back to the tab / regaining network refreshes immediately.
+  // Orders & channel status change rarely, so they stay on a slower 30s cadence.
+  const activeTabRef = useRef<Tab>(activeTab);
+  activeTabRef.current = activeTab;
+  useEffect(() => {
+    if (!merchant || !profileComplete || isAdmin) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let inFlight = false;
+
+    const refreshConversations = async () => {
+      if (inFlight || document.hidden) return;
+      inFlight = true;
+      try {
+        await syncConversations();
+      } catch (err) {
+        console.error('Failed to refresh conversations:', err);
+      } finally {
+        inFlight = false;
+      }
     };
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const delay = activeTabRef.current === 'inbox' ? 4000 : 15000;
+      timer = setTimeout(async () => {
+        await refreshConversations();
+        scheduleNext();
+      }, delay);
+    };
+    scheduleNext();
+
     const pollSlow = () => {
       if (document.hidden) return;
       listOrders().catch(() => {});
       refreshChannels();
     };
-    const fastInterval = setInterval(pollFast, 6000);
     const slowInterval = setInterval(pollSlow, 30000);
-    const onVisible = () => {
-      if (!document.hidden) {
-        pollFast();
-        pollSlow();
-      }
+
+    const refreshNow = () => {
+      if (document.hidden) return;
+      void refreshConversations();
+      pollSlow();
     };
-    document.addEventListener('visibilitychange', onVisible);
+    document.addEventListener('visibilitychange', refreshNow);
+    window.addEventListener('online', refreshNow);
+    window.addEventListener('focus', refreshNow);
     return () => {
-      clearInterval(fastInterval);
+      cancelled = true;
+      if (timer) clearTimeout(timer);
       clearInterval(slowInterval);
-      document.removeEventListener('visibilitychange', onVisible);
+      document.removeEventListener('visibilitychange', refreshNow);
+      window.removeEventListener('online', refreshNow);
+      window.removeEventListener('focus', refreshNow);
     };
-  }, [merchant, profileComplete]);
+  }, [merchant?.id, profileComplete, isAdmin]);
 
   // Before the profile is complete the setup guide still needs live channel status.
   useEffect(() => {
@@ -469,6 +688,13 @@ export default function App() {
     await logout();
     isAuthenticatedRef.current = false;
     profileCompleteRef.current = false;
+    // Don't leave this merchant's data in memory for whoever signs in next on this page.
+    fingerprintsRef.current = new Map();
+    setConversations([]);
+    setProducts([]);
+    setPersona(DEFAULT_AI_PERSONA);
+    setProductsLoaded(false);
+    setPersonaLoaded(false);
     setMerchant(null);
     setStore(null);
     setProfileComplete(false);
@@ -565,6 +791,7 @@ export default function App() {
 
   // Conversations updating
   const handleUpdateConversation = (chatId: string, updates: Partial<Conversation>) => {
+    markConversationDirty(chatId); // local copy now differs from the server — next poll re-fetches it
     setConversations((prev) => prev.map((chat) => {
       if (chat.id === chatId) {
         const updated = {
@@ -583,10 +810,12 @@ export default function App() {
 
   const handleUpdateConversationStatus = async (chatId: string, status: 'Active' | 'AI Managed' | 'Closed') => {
     const updated = await updateConversationStatus(chatId, status);
+    markConversationDirty(chatId);
     setConversations((prev) => prev.map((chat) => (chat.id === chatId ? { ...chat, ...updated } : chat)));
   };
 
   const handleDeleteConversation = async (chatId: string) => {
+    markConversationDirty(chatId);
     setConversations((prev) => prev.filter((chat) => chat.id !== chatId));
     try {
       await deleteConversation(chatId);
@@ -804,7 +1033,7 @@ export default function App() {
                 transition={{ duration: 0.08 }}
                 className="flex-1 min-h-0 w-full flex flex-col"
               >
-                {renderPageContent()}
+                <Suspense fallback={<PageSpinner />}>{renderPageContent()}</Suspense>
               </motion.div>
             </AnimatePresence>
           </main>
@@ -840,7 +1069,7 @@ export default function App() {
                   transition={{ duration: 0.2 }}
                   className={`flex-1 min-h-0 w-full flex flex-col ${activeTab === 'inbox' ? 'overflow-hidden' : ''}`}
                 >
-                  {renderPageContent()}
+                  <Suspense fallback={<PageSpinner />}>{renderPageContent()}</Suspense>
                 </motion.div>
               </AnimatePresence>
             </main>
@@ -857,7 +1086,7 @@ export default function App() {
             transition={{ duration: 0.25 }}
             className="w-full min-h-screen"
           >
-            {renderPageContent()}
+            <Suspense fallback={<PageSpinner />}>{renderPageContent()}</Suspense>
           </motion.div>
         </AnimatePresence>
       )}

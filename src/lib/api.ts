@@ -43,6 +43,57 @@ export interface OnboardingResponse extends ProfileStatus {
   store: PublicStore;
 }
 
+// ── Per-tab session snapshot ──────────────────────────────────────────────
+// Lets a browser refresh paint the dashboard immediately instead of showing a spinner
+// while /api/me round-trips. It is only a rendering hint: the server (HttpOnly cookie)
+// stays the source of truth and every snapshot is re-validated in the background.
+// sessionStorage (not localStorage) so it dies with the tab, and it deliberately holds
+// NO customer conversations — only the merchant/store identity, catalog and persona.
+const SESSION_SNAPSHOT_KEY = 'remlin.session.v1';
+
+export interface SessionSnapshot {
+  merchant: PublicMerchant;
+  store: PublicStore;
+  profileComplete: boolean;
+  isAdmin: boolean;
+  products?: ApiProduct[];
+  isWebsiteConnected?: boolean;
+  persona?: ApiPersona;
+}
+
+export function readSessionSnapshot(): SessionSnapshot | null {
+  try {
+    const raw = sessionStorage.getItem(SESSION_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SessionSnapshot;
+    if (!parsed?.merchant?.id || !parsed?.store?.id) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** Merge new fields into the snapshot (no-op if there is no snapshot to merge into and no identity given). */
+export function saveSessionSnapshot(update: Partial<SessionSnapshot>) {
+  try {
+    const next = { ...(readSessionSnapshot() ?? {}), ...update } as Partial<SessionSnapshot>;
+    if (!next.merchant || !next.store) return;
+    sessionStorage.setItem(SESSION_SNAPSHOT_KEY, JSON.stringify(next));
+  } catch {
+    // Storage full/blocked — the snapshot is only an optimisation.
+  }
+}
+
+export function clearSessionSnapshot() {
+  try {
+    sessionStorage.removeItem(SESSION_SNAPSHOT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export type ApiError = Error & { fieldErrors?: Record<string, string>; status?: number };
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(path, {
     ...options,
@@ -59,14 +110,21 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     if (res.status === 403 && (data as any)?.code === 'PROFILE_INCOMPLETE') {
       window.dispatchEvent(new CustomEvent('shopmate_profile_incomplete'));
     }
-    const err = new Error(data.error || 'Request failed') as Error & { fieldErrors?: Record<string, string> };
+    // A 401 on a normal dashboard call means the session cookie expired or was revoked
+    // (e.g. signed out in another tab). Auth endpoints and /api/me answer 401 for
+    // legitimate reasons (wrong password, not signed in yet), so they're excluded.
+    if (res.status === 401 && !path.startsWith('/api/auth/') && path !== '/api/me') {
+      window.dispatchEvent(new CustomEvent('shopmate_session_expired'));
+    }
+    const err = new Error(data.error || 'Request failed') as ApiError;
+    err.status = res.status;
     if ((data as any)?.fieldErrors) err.fieldErrors = (data as any).fieldErrors;
     throw err;
   }
   return data as T;
 }
 
-export function signup(input: { fullName: string; businessName: string; email: string; password: string }) {
+export function signup(input: { fullName: string; businessName: string; email: string; password: string; phone?: string }) {
   return request<AuthResponse>('/api/auth/signup', { method: 'POST', body: JSON.stringify(input) });
 }
 
@@ -77,6 +135,7 @@ export function login(input: { email: string; password: string }) {
 /** Revoke the current session on the server (clears HttpOnly cookie). */
 export async function logout(): Promise<void> {
   clearDashboardCache();
+  clearSessionSnapshot();
   try {
     await fetch('/api/auth/logout', {
       method: 'POST',
@@ -302,10 +361,96 @@ export interface ApiConversation {
   detectedPhone?: string;
   orderConfirmed?: boolean;
   orderConfirmationRequested?: boolean;
+  needsHuman?: boolean;
+  handoffReason?: 'customer_request' | 'complaint' | 'merchant';
+  handoffSummary?: string;
+  handoffAt?: string;
+}
+
+// ── Cart follow-ups ─────────────────────────────────────────────────────
+export interface CartFollowUpSettings {
+  enabled: boolean;
+  delayHours: number;
+  message: string;
+}
+
+export function getCartFollowUpSettings() {
+  return request<CartFollowUpSettings>('/api/cart-followups');
+}
+
+export function saveCartFollowUpSettings(input: CartFollowUpSettings) {
+  return request<CartFollowUpSettings>('/api/cart-followups', { method: 'PUT', body: JSON.stringify(input) });
+}
+
+// ── Quick-reply templates ───────────────────────────────────────────────
+export interface ReplyTemplate {
+  id: string;
+  title: string;
+  body: string;
+  updatedAt: string;
+}
+
+let cachedTemplates: ReplyTemplate[] | null = null;
+let inFlightTemplates: Promise<ReplyTemplate[]> | null = null;
+const emitTemplates = () => window.dispatchEvent(new CustomEvent('remlin_templates_updated', { detail: cachedTemplates }));
+const sortTemplates = (list: ReplyTemplate[]) => [...list].sort((a, b) => a.title.localeCompare(b.title));
+
+export function getCachedReplyTemplates() {
+  return cachedTemplates;
+}
+
+export function listReplyTemplates(): Promise<ReplyTemplate[]> {
+  if (!inFlightTemplates) {
+    inFlightTemplates = request<ReplyTemplate[]>('/api/reply-templates')
+      .then((data) => {
+        cachedTemplates = data;
+        emitTemplates();
+        return data;
+      })
+      .finally(() => {
+        inFlightTemplates = null;
+      });
+  }
+  return inFlightTemplates;
+}
+
+export async function createReplyTemplate(input: { title: string; body: string }) {
+  const created = await request<ReplyTemplate>('/api/reply-templates', { method: 'POST', body: JSON.stringify(input) });
+  cachedTemplates = sortTemplates([...(cachedTemplates ?? []), created]);
+  emitTemplates();
+  return created;
+}
+
+export async function updateReplyTemplate(id: string, input: { title: string; body: string }) {
+  const updated = await request<ReplyTemplate>(`/api/reply-templates/${id}`, { method: 'PUT', body: JSON.stringify(input) });
+  cachedTemplates = sortTemplates((cachedTemplates ?? []).map((t) => (t.id === id ? updated : t)));
+  emitTemplates();
+  return updated;
+}
+
+export async function deleteReplyTemplate(id: string) {
+  await request<{ success: boolean }>(`/api/reply-templates/${id}`, { method: 'DELETE' });
+  cachedTemplates = (cachedTemplates ?? []).filter((t) => t.id !== id);
+  emitTemplates();
+}
+
+/** Merchant has dealt with a handoff but wants to keep replying manually. */
+export function resolveConversationHandoff(id: string) {
+  return request<ApiConversation>(`/api/conversations/${id}`, { method: 'PATCH', body: JSON.stringify({ needsHuman: false }) });
 }
 
 export function listConversations() {
   return request<ApiConversation[]>('/api/conversations');
+}
+
+/** [conversationId, hash] pairs in Inbox order — a cheap "what changed?" check for polling. */
+export function listConversationFingerprints() {
+  return request<[string, string][]>('/api/conversations/fingerprints');
+}
+
+/** Fetch just these conversations (max 100), with messages and orders. */
+export function listConversationsByIds(ids: string[]) {
+  return request<ApiConversation[]>(`/api/conversations?ids=${ids.map(encodeURIComponent).join(',')}`);
 }
 
 export function updateConversationStatus(id: string, status: 'Active' | 'AI Managed' | 'Closed') {
@@ -740,6 +885,8 @@ export function clearDashboardCache() {
   inFlightCatalogSource = null;
   cachedAnalyticsByRange.clear();
   inFlightAnalyticsByRange.clear();
+  cachedTemplates = null;
+  inFlightTemplates = null;
 }
 
 export function getCourier(): Promise<CourierStatus> {

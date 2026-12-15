@@ -165,7 +165,7 @@ export function validateCartSkusInStore(
   return cart.every((item) => storeSkus.has(item.sku));
 }
 
-const ALLOWED_CONVERSATION_PATCH_KEYS = new Set(['status', 'cart', 'isComplaint', 'isArchived', 'isSpam']);
+const ALLOWED_CONVERSATION_PATCH_KEYS = new Set(['status', 'cart', 'isComplaint', 'isArchived', 'isSpam', 'needsHuman']);
 
 export function conversationPatchHasOnlyAllowedKeys(body: unknown): boolean {
   if (!isPlainObject(body)) return false;

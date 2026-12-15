@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { Eye, EyeOff, ArrowRight, Facebook } from 'lucide-react';
 import { Tab } from '../types';
 import { login, getGoogleConnectUrl, AuthResponse } from '../lib/api';
+import { CONTACT_EMAIL, contactMailto } from '../../shared/contact';
 
 import { RemlinLogo } from './RemlinLogo';
 
@@ -22,35 +23,27 @@ export default function LoginPage({ onNavigate, onLoginSuccess, initialError }: 
   const [isLoading, setIsLoading] = useState(false);
   const [loginError, setLoginError] = useState(initialError || '');
 
-  // Reset password states
-  const [resetEmail, setResetEmail] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [resetError, setResetError] = useState('');
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  // The App can hand us a message after we mount (e.g. "session expired" when a call on
+  // another page came back 401), so keep the banner in step with the prop.
+  useEffect(() => {
+    if (initialError) setLoginError(initialError);
+  }, [initialError]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return; // ignore double-submits (Enter key + button click)
     setLoginError('');
     setIsLoading(true);
 
     try {
-      const auth = await login({ email, password });
+      const auth = await login({ email: email.trim(), password });
       onLoginSuccess(auth);
     } catch (err: any) {
       setLoginError(err.message || 'Failed to sign in. Please try again.');
-    } finally {
       setIsLoading(false);
     }
-  };
-
-  const handleResetSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    // Real password reset requires email verification, which isn't built yet.
-    // Rather than let anyone change any account's password by typing an email,
-    // point users back to sign-in instead of taking a shortcut here.
-    setResetError('Password reset via email isn\'t available yet. Please contact support or sign in with your existing password.');
+    // On success the page unmounts, so there is nothing to reset (and no state update
+    // on an unmounted component).
   };
 
   return (
@@ -87,9 +80,9 @@ export default function LoginPage({ onNavigate, onLoginSuccess, initialError }: 
               </>
             ) : (
               <>
-                <h1 className="font-sans font-bold text-2xl sm:text-3xl text-white text-center mb-1 tracking-tight">Reset Password</h1>
+                <h1 className="font-sans font-bold text-2xl sm:text-3xl text-white text-center mb-1 tracking-tight">Forgot Password?</h1>
                 <p className="text-xs text-white/50 text-center max-w-[280px] font-sans">
-                  Choose a new secure password to access your account
+                  We'll help you get back into your account
                 </p>
               </>
             )}
@@ -99,7 +92,7 @@ export default function LoginPage({ onNavigate, onLoginSuccess, initialError }: 
             /* Login Form */
             <form onSubmit={handleSubmit} className="w-full flex flex-col gap-5">
               {loginError && (
-                <div className="bg-[#ea4335]/10 border border-[#ea4335]/20 text-[#ea4335] text-[11px] p-2.5 rounded text-center font-sans">
+                <div role="alert" className="bg-[#ea4335]/10 border border-[#ea4335]/20 text-[#ea4335] text-[11px] p-2.5 rounded text-center font-sans">
                   {loginError}
                 </div>
               )}
@@ -109,10 +102,11 @@ export default function LoginPage({ onNavigate, onLoginSuccess, initialError }: 
                 <label className="font-sans text-[9px] font-bold text-white/55 uppercase tracking-[0.15em]" htmlFor="email">
                   Email Address
                 </label>
-                <input 
+                <input
                   id="email"
-                  type="email" 
+                  type="email"
                   required
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full bg-[#161618] border border-white/[0.06] px-3.5 py-2.5 font-sans text-xs text-white placeholder-white/20 focus:border-white/20 transition-all outline-none rounded"
@@ -140,13 +134,15 @@ export default function LoginPage({ onNavigate, onLoginSuccess, initialError }: 
                     id="password"
                     type={showPassword ? 'text' : 'password'}
                     required
+                    autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="w-full bg-[#161618] border border-white/[0.06] px-3.5 py-2.5 font-sans text-xs text-white placeholder-white/20 focus:border-white/20 transition-all outline-none pr-10 rounded"
                     placeholder="••••••••"
                   />
-                  <button 
+                  <button
                     type="button"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
                     onClick={() => setShowPassword(!showPassword)}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-white/30 hover:text-white transition-colors cursor-pointer"
                   >
@@ -172,104 +168,34 @@ export default function LoginPage({ onNavigate, onLoginSuccess, initialError }: 
               </button>
             </form>
           ) : (
-            /* Reset Password Form */
-            <form onSubmit={handleResetSubmit} className="w-full flex flex-col gap-4">
-              {resetError && (
-                <div className="bg-[#ea4335]/10 border border-[#ea4335]/20 text-[#ea4335] text-[11px] p-2.5 rounded text-center font-sans">
-                  {resetError}
-                </div>
-              )}
-
-              {/* Email Field */}
-              <div className="flex flex-col gap-1.5">
-                <label className="font-sans text-[9px] font-bold text-white/55 uppercase tracking-[0.15em]" htmlFor="resetEmail">
-                  Email Address
-                </label>
-                <input 
-                  id="resetEmail"
-                  type="email" 
-                  required
-                  value={resetEmail}
-                  onChange={(e) => setResetEmail(e.target.value)}
-                  className="w-full bg-[#161618] border border-white/[0.06] px-3.5 py-2.5 font-sans text-xs text-white placeholder-white/20 focus:border-white/20 transition-all outline-none rounded"
-                  placeholder="you@example.com"
-                />
+            /* Forgot password — self-serve reset needs email verification, which isn't built
+               yet. Until then, route people to a human instead of a form that can't work. */
+            <div className="w-full flex flex-col gap-4">
+              <div className="bg-white/[0.04] border border-white/[0.08] text-white/70 text-xs p-4 rounded leading-relaxed font-sans text-center">
+                Automatic password reset isn't available yet. Email us from the address on your
+                account and we'll help you get back in.
               </div>
 
-              {/* New Password Field */}
-              <div className="flex flex-col gap-1.5">
-                <label className="font-sans text-[9px] font-bold text-white/55 uppercase tracking-[0.15em]" htmlFor="newPassword">
-                  New Password
-                </label>
-                <div className="relative">
-                  <input 
-                    id="newPassword"
-                    type={showNewPassword ? 'text' : 'password'}
-                    required
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    className="w-full bg-[#161618] border border-white/[0.06] px-3.5 py-2.5 font-sans text-xs text-white placeholder-white/20 focus:border-white/20 transition-all outline-none pr-10 rounded"
-                    placeholder="Minimum 4 characters"
-                  />
-                  <button 
-                    type="button"
-                    onClick={() => setShowNewPassword(!showNewPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-white/30 hover:text-white transition-colors cursor-pointer"
-                  >
-                    {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Confirm Password Field */}
-              <div className="flex flex-col gap-1.5">
-                <label className="font-sans text-[9px] font-bold text-white/55 uppercase tracking-[0.15em]" htmlFor="confirmPassword">
-                  Confirm New Password
-                </label>
-                <div className="relative">
-                  <input 
-                    id="confirmPassword"
-                    type={showConfirmPassword ? 'text' : 'password'}
-                    required
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full bg-[#161618] border border-white/[0.06] px-3.5 py-2.5 font-sans text-xs text-white placeholder-white/20 focus:border-white/20 transition-all outline-none pr-10 rounded"
-                    placeholder="Repeat password"
-                  />
-                  <button 
-                    type="button"
-                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-white/30 hover:text-white transition-colors cursor-pointer"
-                  >
-                    {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Reset Password Action Button */}
-              <button 
-                type="submit"
-                disabled={isLoading}
-                className="w-full mt-2 bg-white hover:bg-neutral-200 text-black py-3.5 font-sans text-[11px] uppercase tracking-widest font-bold transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 rounded"
+              <a
+                href={contactMailto('Password reset request')}
+                className="w-full mt-1 bg-white hover:bg-neutral-200 text-black py-3.5 font-sans text-[11px] uppercase tracking-widest font-bold transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer rounded"
               >
-                {isLoading ? (
-                  <span>RESETTING...</span>
-                ) : (
-                  <>
-                    Reset Password & Sign In
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </>
-                )}
-              </button>
+                Email {CONTACT_EMAIL}
+                <ArrowRight className="h-3.5 w-3.5" />
+              </a>
+
+              <p className="text-[11px] text-white/40 text-center font-sans">
+                Signed up with Google? Use “Continue with Google” below — no password needed.
+              </p>
 
               <button 
                 type="button"
                 onClick={() => setMode('login')}
-                className="w-full text-center font-sans text-[10px] text-white/40 uppercase tracking-widest hover:text-white transition-colors py-2 mt-1 cursor-pointer focus:outline-none"
+                className="w-full text-center font-sans text-[10px] text-white/40 uppercase tracking-widest hover:text-white transition-colors py-2 cursor-pointer focus:outline-none"
               >
                 Back to Sign In
               </button>
-            </form>
+            </div>
           )}
           {/* Divider */}
           <div className="flex items-center gap-3 w-full mt-6">
@@ -313,12 +239,12 @@ export default function LoginPage({ onNavigate, onLoginSuccess, initialError }: 
         <div className="max-w-[1200px] mx-auto px-6 flex flex-col sm:flex-row justify-between items-center gap-4">
           <div className="flex items-center gap-2 cursor-pointer" onClick={() => onNavigate('landing')}>
             <span className="font-sans font-bold text-xs text-white">Remlin</span>
-            <span className="text-white/35 text-[10px] font-sans">© 2024. All rights reserved.</span>
+            <span className="text-white/35 text-[10px] font-sans">© {new Date().getFullYear()}. All rights reserved.</span>
           </div>
-          <div className="flex gap-6 text-[10px] text-white/40 font-sans">
-            <a className="hover:text-white transition-colors" href="#">Privacy Policy</a>
-            <a className="hover:text-white transition-colors" href="#">Terms of Service</a>
-            <a className="hover:text-white transition-colors" href="#">API Documentation</a>
+          <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-[10px] text-white/40 font-sans">
+            <a className="hover:text-white transition-colors" href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+            <a className="hover:text-white transition-colors" href="/terms" target="_blank" rel="noopener noreferrer">Terms of Service</a>
+            <a className="hover:text-white transition-colors" href={contactMailto()}>{CONTACT_EMAIL}</a>
           </div>
         </div>
       </footer>

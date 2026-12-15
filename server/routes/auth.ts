@@ -10,8 +10,12 @@ import {
   establishMerchantSession,
   clearSessionCookie,
   invalidateMerchantTokenCache,
+  MIN_PASSWORD_LENGTH,
+  MAX_PASSWORD_LENGTH,
   AuthTokenPayload,
 } from '../auth';
+import { validateMerchantName, validatePhone } from '../inputValidation';
+import { isAdminEmail, verifyAdminPassword } from '../adminAccount';
 import { getProfileCompletionStatus } from '../profileCompletion';
 import { toPublicMerchant, toPublicStore } from '../publicViews';
 import { authLimiter } from '../rateLimiters';
@@ -22,6 +26,27 @@ import {
   purgeExpiredOAuthHandoffs,
   OAuthHandoffError,
 } from '../oauthHandoff';
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Trim + lowercase an email so "Sam@Shop.com " and "sam@shop.com" are the same account. */
+function normalizeEmail(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const email = value.trim().toLowerCase();
+  if (!email || email.length > 254 || !EMAIL_PATTERN.test(email)) return null;
+  return email;
+}
+
+/**
+ * Case-insensitive lookup — accounts created before emails were normalised may be
+ * stored with mixed case, and the unique index alone is case-sensitive.
+ */
+function findMerchantByEmail(email: string) {
+  return prisma.merchant.findFirst({
+    where: { email: { equals: email, mode: 'insensitive' } },
+    include: { store: true },
+  });
+}
 
 export function createAuthRouter(): express.Router {
   const router = express.Router();
@@ -51,30 +76,57 @@ export function createAuthRouter(): express.Router {
   // Signup: creates a Merchant + their Store, establishes HttpOnly session cookie.
   router.post('/api/auth/signup', authLimiter, async (req, res) => {
     try {
-      const { fullName, businessName, email, password } = req.body;
+      const { fullName, businessName, password, phone: rawPhone } = req.body ?? {};
+      const email = normalizeEmail(req.body?.email);
 
-      if (!fullName || !businessName || !email || !password) {
+      if (!fullName || !businessName || !req.body?.email || !password) {
         return res.status(400).json({ error: 'All fields are required' });
       }
+      const name = validateMerchantName(fullName);
+      if (!name) {
+        return res.status(400).json({ error: 'Please enter a valid full name.' });
+      }
+      if (typeof businessName !== 'string' || !businessName.trim() || businessName.trim().length > 120) {
+        return res.status(400).json({ error: 'Please enter a valid business name.' });
+      }
+      if (!email) {
+        return res.status(400).json({ error: 'Please enter a valid email address.' });
+      }
       if (!isPasswordStrongEnough(password)) {
-        return res.status(400).json({ error: 'Invalid request.' });
+        return res.status(400).json({
+          error: `Password must be between ${MIN_PASSWORD_LENGTH} and ${MAX_PASSWORD_LENGTH} characters.`,
+        });
+      }
+      const phone = validatePhone(rawPhone);
+      if (phone === null) {
+        return res.status(400).json({ error: 'Please enter a valid phone number.' });
       }
 
-      const existing = await prisma.merchant.findUnique({ where: { email } });
-      if (existing) {
+      const existing = await findMerchantByEmail(email);
+      if (existing || isAdminEmail(email)) {
         return res.status(409).json({ error: 'An account with this email already exists' });
       }
 
       const passwordHash = await bcrypt.hash(password, 12);
+      // Merchant + Store in one atomic write (one round trip, and no orphaned
+      // merchant row if the store insert were to fail).
       const merchant = await prisma.merchant.create({
-        data: { email, passwordHash, name: fullName },
-      });
-      const store = await prisma.store.create({
-        data: { merchantId: merchant.id, name: businessName },
+        data: {
+          email,
+          passwordHash,
+          name,
+          phone: phone || undefined,
+          store: { create: { name: businessName.trim() } },
+        },
+        include: { store: true },
       });
 
-      sendAuthSuccess(res, merchant, store);
+      sendAuthSuccess(res, merchant, merchant.store!);
     } catch (err: any) {
+      // Two simultaneous signups with the same email: the loser hits the unique index.
+      if (err?.code === 'P2002') {
+        return res.status(409).json({ error: 'An account with this email already exists' });
+      }
       console.error('Signup error');
       res.status(500).json({ error: 'Failed to create account' });
     }
@@ -83,26 +135,32 @@ export function createAuthRouter(): express.Router {
   // Login: verifies credentials, establishes HttpOnly session cookie.
   router.post('/api/auth/login', authLimiter, async (req, res) => {
     try {
-      const { email, password } = req.body;
-      if (!email || !password) {
+      const { password } = req.body ?? {};
+      const email = normalizeEmail(req.body?.email);
+      if (!req.body?.email || !password) {
         return res.status(400).json({ error: 'Email and password are required' });
       }
+      if (!email || typeof password !== 'string') {
+        // Malformed input can never match an account — same message as a wrong password.
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
 
-      // Check for admin credentials
-      const ADMIN_EMAIL = 'remlin75@gmail.com';
-      const ADMIN_PASSWORD = 'thy@tho$20hoe';
-      
-      if (email === ADMIN_EMAIL && password === ADMIN_PASSWORD) {
-        // Admin login - create a special admin session
+      // Admin login. Credentials come from ADMIN_EMAIL / ADMIN_PASSWORD env vars (see
+      // server/adminAccount.ts). The admin email never falls through to the normal
+      // password path, so the admin row's stored hash can't be used to sign in.
+      if (isAdminEmail(email)) {
+        if (!verifyAdminPassword(password)) {
+          return res.status(401).json({ error: 'Invalid email or password' });
+        }
         // Find or create admin merchant account
-        let merchant = await prisma.merchant.findUnique({ where: { email: ADMIN_EMAIL }, include: { store: true } });
-        
+        let merchant = await findMerchantByEmail(email);
+
         if (!merchant) {
           // Create admin merchant and store
           merchant = await prisma.merchant.create({
-            data: { 
-              email: ADMIN_EMAIL, 
-              passwordHash: await bcrypt.hash(ADMIN_PASSWORD, 12), 
+            data: {
+              email,
+              passwordHash: null, // admin auth is env-based only
               name: 'Admin',
               phone: 'N/A', // Set dummy data to avoid profile incomplete
             },
@@ -130,7 +188,7 @@ export function createAuthRouter(): express.Router {
       }
 
       // Normal merchant login
-      const merchant = await prisma.merchant.findUnique({ where: { email }, include: { store: true } });
+      const merchant = await findMerchantByEmail(email);
       if (!merchant || !merchant.store) {
         return res.status(401).json({ error: 'Invalid email or password' });
       }
@@ -210,10 +268,7 @@ export function createAuthRouter(): express.Router {
       });
 
       if (!merchant) {
-        const byEmail = await prisma.merchant.findUnique({
-          where: { email: profile.email },
-          include: { store: true },
-        });
+        const byEmail = await findMerchantByEmail(profile.email);
 
         if (byEmail) {
           // Password account (or any account) without this googleId — refuse silent link.
@@ -225,7 +280,7 @@ export function createAuthRouter(): express.Router {
 
         const newMerchant = await prisma.merchant.create({
           data: {
-            email: profile.email,
+            email: profile.email.trim().toLowerCase(),
             passwordHash: null,
             googleId: profile.googleId,
             name: profile.name,

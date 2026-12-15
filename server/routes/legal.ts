@@ -1,4 +1,5 @@
 import express from 'express';
+import { CONTACT_EMAIL } from '../../shared/contact';
 
 export function createLegalRouter(): express.Router {
   const router = express.Router();
@@ -108,6 +109,7 @@ export function createLegalRouter(): express.Router {
       <a href="/privacy">Privacy Policy</a>
       <a href="/terms">Terms of Service</a>
       <a href="/data-deletion">Data Deletion</a>
+      <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>
     </div>
   </div>
   </div>
@@ -242,7 +244,7 @@ export function createLegalRouter(): express.Router {
 
     <section id="s13">
       <h2><span class="legal-num">13.</span> Contact Us</h2>
-      <p>Questions about this policy, or requests relating to your data, can be directed to the project maintainers via the contact email on file with this app's Meta Developer account.</p>
+      <p>Questions about this policy, or requests relating to your data, can be sent to <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
     </section>`;
 
     res.type('html').send(renderLegalPage('Privacy Policy', toc, body));
@@ -350,7 +352,7 @@ export function createLegalRouter(): express.Router {
 
     <section id="s16">
       <h2><span class="legal-num">16.</span> Contact Us</h2>
-      <p>Questions about these Terms can be directed to the project maintainers via the contact email on file with this app's Meta Developer account.</p>
+      <p>Questions about these Terms can be sent to <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
     </section>`;
 
     res.type('html').send(renderLegalPage('Terms of Service', toc, body));
@@ -383,7 +385,7 @@ export function createLegalRouter(): express.Router {
     <section id="s3">
       <h2><span class="legal-num">3.</span> How to Request Deletion</h2>
       <ol class="legal-list">
-        <li>Email the project maintainers at the contact address on file with this app's Meta Developer account, from the email address associated with your Remlin account.</li>
+        <li>Email <a href="mailto:${CONTACT_EMAIL}?subject=Data%20deletion%20request">${CONTACT_EMAIL}</a> from the email address associated with your Remlin account.</li>
         <li>Use the subject line <strong>"Data deletion request"</strong> and include the email address / store name on your account so we can locate it.</li>
         <li>We'll confirm the request against the account on file before deleting anything, to prevent unauthorized deletion requests.</li>
       </ol>

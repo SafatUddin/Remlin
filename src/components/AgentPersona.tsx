@@ -1,3 +1,4 @@
+import CartFollowUpSettings from './CartFollowUpSettings';
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -143,6 +144,8 @@ export default function AgentPersona({
             </span>
           </div>
         </section>
+
+        <CartFollowUpSettings />
 
         {/* Your business — details the AI answers from */}
         {merchant && store && (

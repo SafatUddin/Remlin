@@ -13,7 +13,6 @@ export default defineConfig(() => {
           manualChunks: {
             'react-vendor': ['react', 'react-dom'],
             'motion-vendor': ['motion'],
-            'charts-vendor': ['recharts'],
             'icons-vendor': ['lucide-react'],
           },
         },

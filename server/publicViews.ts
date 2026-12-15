@@ -109,6 +109,10 @@ export function toPublicConversation(c: any) {
     detectedPhone: c.detectedPhone || undefined,
     orderConfirmed: !!c.orderConfirmed,
     orderConfirmationRequested: !!c.orderConfirmationRequested,
+    needsHuman: !!c.needsHuman,
+    handoffReason: c.handoffReason || undefined,
+    handoffSummary: c.handoffSummary || undefined,
+    handoffAt: c.handoffAt ? new Date(c.handoffAt).toISOString() : undefined,
     orders,
   };
 }
